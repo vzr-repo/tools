@@ -41,7 +41,8 @@ python cleaner.py cleanup "C:\PowerBI\Sales\Sales.pbip" --delete hidden,empty --
 - `fields` shows which fields the report uses. pbip_audit finds references that no longer exist in the model.
 
 **layout.** `--from PAGE`, plus `--to PAGE ...` (default: all other pages), pairs visuals by `--by`:
-- `title` (default): type + title.
+- `id` (default): same visual ID, typical for duplicated pages.
+- `title`: type + title.
 - `type`: type only; use it for one slicer or logo per page.
 - `fields`: type + fields.
 
@@ -51,6 +52,7 @@ It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not uni
 - Theme colors, measure-driven conditional formatting and field-bound formatting stay.
 - `--field-bound` removes field-bound formatting too, and `--page-format` also clears page backgrounds.
 - `--what colors` or `--what fonts` limits the reset to one of the two.
+- Buttons, shapes, text boxes and images are skipped, since their look is usually deliberate (menus, headers). Include them with `--types`, e.g. `--types actionButton`.
 
 **texts-export / texts-import.** The CSV uses `;` and UTF-8 with BOM, so it opens correctly in Excel.
 - Only cells that differ from the report are written. An empty cell deletes the text.
@@ -64,7 +66,7 @@ It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not uni
 
 **cleanup.** Categories `hidden`, `empty`, `groups`, `bookmarks`.
 - Without `--delete` the command only lists findings.
-- A hidden visual that a bookmark references is always kept.
+- A hidden visual that a bookmark references, and a hidden slicer (it filters the page), are always kept.
 - Bookmarks referencing missing visuals are only reported. Bookmarks on missing pages are deleted together with their entry in `bookmarks.json`.
 
 ## Tests

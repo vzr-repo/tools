@@ -155,6 +155,29 @@ def test_layout_and_snap(rep, capsys):
     assert load(rep, "p1", "sl1")["position"] == {"x": 16, "y": 8, "width": 200, "height": 64}
 
 
+def test_layout_by_id_and_final_newline(rep):
+    page2 = rep / "Sales.Report/definition/pages/p2/visuals/sl1/visual.json"
+    write(page2, {"$schema": SCH, "name": "sl1", "position": {"x": 1, "y": 1, "width": 1, "height": 1},
+                  "visual": {"visualType": "slicer"}})
+    page2.write_bytes(page2.read_bytes().rstrip(b"\n"))  # Power BI Desktop writes no final newline
+    run(rep, "layout", "--from", "p1", "--apply")
+    assert json.loads(page2.read_text())["position"] == {"x": 13, "y": 7, "width": 203, "height": 61}
+    assert not page2.read_bytes().endswith(b"\n")
+
+
+def test_hidden_slicer_kept_and_buttons_skipped(rep, capsys):
+    p = rep / "Sales.Report/definition/pages/p2/visuals"
+    write(p / "hs/visual.json", {"$schema": SCH, "name": "hs", "isHidden": True, "visual": {"visualType": "slicer"}})
+    write(p / "btn/visual.json", {"$schema": SCH, "name": "btn", "visual": {"visualType": "actionButton",
+          "objects": {"fill": [{"properties": {"fillColor": color("#123456")}}]}}})
+    run(rep, "cleanup", "--delete", "hidden", "--apply")
+    assert (p / "hs").exists()
+    run(rep, "theme-reset", "--apply")
+    assert "objects" in load(rep, "p2", "btn")["visual"]
+    run(rep, "theme-reset", "--types", "actionButton", "--apply")
+    assert "objects" not in load(rep, "p2", "btn")["visual"]
+
+
 def test_theme_reset(rep):
     run(rep, "theme-reset", "--apply")
     tb = load(rep, "p1", "tb1")["visual"]

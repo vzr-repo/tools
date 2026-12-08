@@ -205,6 +205,8 @@ POS_KEYS = ("x", "y", "width", "height")
 
 
 def match_key(v, by):
+    if by == "id":  # duplicated pages keep visual IDs
+        return (v.id,)
     if by == "type":
         return (v.type,)
     if by == "title":
@@ -297,7 +299,11 @@ def cmd_theme_reset(r: Report, a):
     what = set(a.what.split(","))
     batch = Batch(r)
     rows = []
+    skipped = 0
     for v in r.select(a.pages, a.types, a.ids):
+        if v.type in DECORATIVE and not (a.types or a.ids):
+            skipped += 1  # buttons, shapes and text boxes are usually styled on purpose (menus, headers)
+            continue
         removed = []
         for part in ("objects", "visualContainerObjects"):
             removed += strip_hardcoded(v.visual.get(part, {}), what, a.field_bound)
@@ -314,6 +320,9 @@ def cmd_theme_reset(r: Report, a):
                     batch.save(page.doc)
                     rows.append((page.name, "(stranka)", "", ", ".join(sorted(set(removed)))))
     table(("Stranka", "Visual ID", "Typ", "Odstraneno"), rows, width=80)
+    if skipped:
+        print(f"\nPreskoceno {skipped} tlacitek, tvaru, textu a obrazku (bezne zamerny vzhled). "
+              "Zahrnes je pres --types, napr. --types actionButton.")
     batch.commit(a.apply)
 
 
@@ -409,7 +418,9 @@ def cmd_cleanup(r: Report, a):
                 found("groups", v.page.name, v.id, "group", "prazdna skupina", v.dir)
             continue
         if v.hidden:
-            if v.id in marks_text:
+            if v.type in SLICERS:
+                rows.append(("hidden", v.page.name, v.id, v.type, "skryty slicer, filtruje stranku (nechavam)", ""))
+            elif v.id in marks_text:
                 rows.append(("hidden", v.page.name, v.id, v.type, "skryty, pouziva ho bookmark (nechavam)", ""))
             else:
                 found("hidden", v.page.name, v.id, v.type, "skryty, zadny bookmark ho neukazuje", v.dir)
@@ -486,7 +497,8 @@ def main(argv=None):
     s = sub.add_parser("layout", parents=[common, write], help="pozice a velikosti podle vzorove stranky")
     s.add_argument("--from", dest="source", required=True, help="vzorova stranka")
     s.add_argument("--to", nargs="+", help="cilove stranky (vychozi: vsechny ostatni)")
-    s.add_argument("--by", choices=("type", "title", "fields"), default="title", help="parovani vizualu")
+    s.add_argument("--by", choices=("id", "title", "fields", "type"), default="id",
+                   help="parovani vizualu: id (vychozi, duplikovane stranky), title, fields, type")
     s.add_argument("--z", action="store_true", help="kopirovat i poradi vrstev (z)")
     s.set_defaults(fn=cmd_layout)
     s = sub.add_parser("snap", parents=[common, scope, write], help="zarovnani do mrizky")

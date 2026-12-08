@@ -34,6 +34,7 @@ class JsonDoc:
         self.path = path
         raw = path.read_bytes().decode("utf-8-sig")
         self.newline = "\r\n" if "\r\n" in raw else "\n"
+        self.final_newline = raw.endswith("\n")  # Power BI Desktop writes visual.json without one
         self.data = json.loads(raw)
         self._original = json.dumps(self.data, sort_keys=True)
 
@@ -42,7 +43,8 @@ class JsonDoc:
         return json.dumps(self.data, sort_keys=True) != self._original
 
     def render(self) -> str:
-        return (json.dumps(self.data, ensure_ascii=False, indent=2) + "\n").replace("\n", self.newline)
+        text = json.dumps(self.data, ensure_ascii=False, indent=2) + ("\n" if self.final_newline else "")
+        return text.replace("\n", self.newline)
 
 
 def read_json(path: Path):
