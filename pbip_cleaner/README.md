@@ -51,12 +51,13 @@ Hierarchie a úrovně hierarchií se přejmenují jen se změnou tabulky. Vlastn
 ### layout a snap – rozložení
 
 ```powershell
-python cleaner.py layout Prodej.pbip --from "Přehled" --by title
+python cleaner.py layout Prodej.pbip --from "Přehled"
 python cleaner.py snap Prodej.pbip --grid 8 --pages "Přehled" "Detail"
 ```
 
 `layout` páruje vizuál na cílové stránce se vzorem podle `--by`:
-- `title` (výchozí): typ + titulek,
+- `id` (výchozí): stejné ID vizuálu, typicky na duplikovaných stránkách,
+- `title`: typ + titulek,
 - `type`: jen typ, hodí se pro jeden slicer nebo logo na stránku,
 - `fields`: typ + pole.
 
@@ -70,7 +71,8 @@ python cleaner.py theme-reset Prodej.pbip --types tableEx pivotTable
 
 Odstraní barvy zadané napevno (literál `#RRGGBB`) a písmo (`fontFamily`, `fontSize`, `textSize`). Barvy z motivu,
 podmíněné formátování řízené mírou a formát vázaný na konkrétní pole nechá. `--field-bound` odstraní i ten,
-`--page-format` i pozadí stránek, `--what colors` nebo `--what fonts` vybere jen jedno.
+`--page-format` i pozadí stránek, `--what colors` nebo `--what fonts` vybere jen jedno. Tlačítka, tvary, texty a
+obrázky přeskočí, protože jejich vzhled bývá záměrný (menu, hlavičky). Zahrneš je přes `--types`, např. `--types actionButton`.
 
 ### texts-export / texts-import – titulky a alternativní texty
 
@@ -100,7 +102,7 @@ Existující skupiny nemění. Po zápisu v Desktopu ověř výběr ve sliceru: 
 | `bookmarks` | bookmarky na neexistující stránku | ano, včetně záznamu v `bookmarks.json` |
 | `bookmarks` | bookmarky s odkazy na neexistující vizuály | jen vypíše |
 
-Skrytý vizuál, na který odkazuje bookmark, zůstane vždy.
+Skrytý vizuál, na který odkazuje bookmark, a skrytý slicer (filtruje stránku) zůstanou vždy.
 
 ## Testy
 

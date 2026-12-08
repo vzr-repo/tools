@@ -301,7 +301,8 @@ for visual_id in dict.fromkeys(TARGET_IDS):
 
     target["visual"] = build(old, where)
     newline = "\r\n" if "\r\n" in raw else "\n"  # zachova konce radku, at Git diff ukaze jen skutecne zmeny
-    content = (json.dumps(target, ensure_ascii=False, indent=2) + "\n").replace("\n", newline)
+    final = "\n" if raw.endswith("\n") else ""  # Power BI Desktop pise visual.json bez koncoveho radku
+    content = (json.dumps(target, ensure_ascii=False, indent=2) + final).replace("\n", newline)
     changes.append((path, content))
     print(f"{where}: {vtype} -> {new_type}")
     if FIELDS == "target":
