@@ -44,7 +44,7 @@ KEEP_FROM_TARGET = [
     ("objects", "general", "selfFilter"),
 ]
 
-TARGET_IDS = []  # vypise  python .eplace_visuals.py --list
+TARGET_IDS = []  # vypise  python replace_visuals.py --list
 APPLY = False  # True az po kontrole vypisu; po davce vrat na False
 # ===========================================================================
 

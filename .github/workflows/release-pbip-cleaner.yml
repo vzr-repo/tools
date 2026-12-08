@@ -1,0 +1,37 @@
+# Po každé změně v pbip_cleaner/ na main sestaví pbip_cleaner.zip a vystaví ho jako release „pbip-cleaner-latest“
+# (stálý odkaz: https://github.com/vzr-repo/tools/releases/download/pbip-cleaner-latest/pbip_cleaner.zip).
+name: Release pbip_cleaner
+on:
+  push:
+    branches: [main]
+    paths: ["pbip_cleaner/**", "LICENSE", ".github/workflows/release-pbip-cleaner.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release-pbip-cleaner
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest && python -m pytest -q pbip_cleaner/tests
+      - name: Zabalit
+        run: |
+          mkdir -p dist/pbip_cleaner
+          cp pbip_cleaner/*.py pbip_cleaner/README*.md LICENSE dist/pbip_cleaner/
+          echo "${GITHUB_SHA::7} $(date -u +%Y-%m-%d)" > dist/pbip_cleaner/VERSION
+          cd dist && zip -qr pbip_cleaner.zip pbip_cleaner
+      - name: Vystavit release pbip-cleaner-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete pbip-cleaner-latest --cleanup-tag --yes || true
+          gh release create pbip-cleaner-latest dist/pbip_cleaner.zip \
+            --title "pbip_cleaner – poslední verze / latest ($(date -u +%Y-%m-%d), ${GITHUB_SHA::7})" \
+            --notes "Rozbal a spusť např. \`python pbip_cleaner/cleaner.py list \"cesta/k/Report.pbip\"\`. Python 3.10+, bez dalších balíčků. Návod: [CZ](https://github.com/vzr-repo/tools/blob/main/pbip_cleaner/README.md) · [EN](https://github.com/vzr-repo/tools/blob/main/pbip_cleaner/README.en.md)" \
+            --latest=false

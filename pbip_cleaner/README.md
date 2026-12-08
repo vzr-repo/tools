@@ -1,0 +1,109 @@
+# pbip_cleaner
+
+Hromadné opravy Power BI reportů uložených jako PBIP (formát PBIR) bez Power BI Desktopu. Doplňuje
+[pbip_audit](../pbip_audit/README.md): audit najde problémy, cleaner je opraví v dávce. Čistý Python 3.10+, bez dalších balíčků.
+
+🇬🇧 [English version](README.en.md)
+
+| Příkaz | Co dělá |
+|---|---|
+| `list` | Vypíše vizuály: stránka, ID, typ, pole v rolích, titulek, skryté / skupina / synchronizace. `--csv` uloží do CSV. |
+| `fields` | Všechna pole modelu použitá v reportu (vizuály, filtry, bookmarky) a kde. |
+| `remap` | Po přejmenování nebo přesunu sloupce, míry či tabulky v modelu opraví odkazy ve vizuálech, řazení, podmíněném formátování, filtrech reportu, stránek a vizuálů i v bookmarkách. |
+| `layout` | Zkopíruje pozice a velikosti vizuálů ze vzorové stránky na ostatní (panel slicerů, hlavička, logo). |
+| `snap` | Zarovná pozice a velikosti do mřížky (výchozí 8 px). |
+| `theme-reset` | Odstraní napevno zadané barvy a písmo, aby vzhled řídil motiv. Formát vázaný na pole (barvy řad, podmíněné formátování) nechá. |
+| `texts-export` / `texts-import` | Titulky, podtitulky a alternativní texty do CSV k úpravě v Excelu a zpět. |
+| `sync-slicers` | Slicerům na stejném poli napříč stránkami nastaví společnou skupinu synchronizace. |
+| `cleanup` | Najde skryté vizuály, které žádný bookmark neukazuje, vizuály bez polí, prázdné skupiny a bookmarky na neexistující stránky nebo vizuály. Na požádání je smaže. |
+| [`replace_visuals.py`](README_replace_visuals.md) | Výměna vizuálů podle šablony: slicer → list slicer, tabulka ↔ matice, sjednocení formátu (samostatný skript s konfigurací v souboru). |
+
+## Použití
+
+```powershell
+python cleaner.py list "C:\PowerBI\Prodej\Prodej.pbip"
+python cleaner.py cleanup "C:\PowerBI\Prodej\Prodej.pbip"
+python cleaner.py cleanup "C:\PowerBI\Prodej\Prodej.pbip" --delete hidden,empty --apply
+```
+
+- **Bez `--apply` se nic nezapíše.** Každý příkaz nejdřív vypíše, co by změnil.
+- Report zadáš jako `.pbip`, složku `*.Report` nebo složku s jedním reportem. Musí být uložený ve formátu PBIR (složka `definition\pages`).
+- Před zápisem zavři Power BI Desktop a ulož stav do Gitu nebo zálohy. Po zápisu zkontroluj `git diff` a report otevři.
+- Rozsah omezíš přes `--pages` (ID nebo název stránky), `--types` (např. `tableEx slicer`) a `--ids`.
+- Zápis jde přes dočasné soubory, chyba nenechá dávku napůl. Konce řádků zůstanou jako v originálu, takže diff ukáže jen skutečné změny. Mazané soubory se přesunou do `_pbip_cleaner_backup\<čas>` vedle reportu.
+
+## Příkazy podrobně
+
+### remap – oprava polí po změně modelu
+
+```powershell
+python cleaner.py remap Prodej.pbip --rename "Sales[Region]=Geo[Area]" --rename "Sales=Prodej"
+python cleaner.py remap Prodej.pbip --map mapovani.csv --apply
+```
+
+Mapování je v syntaxi DAX: `Tabulka[Pole]` pro sloupec nebo míru, `Tabulka` pro celou tabulku. Názvy s mezerami
+můžeš psát i v uvozovkách (`'Dim Date'[Year]`). CSV má dva sloupce `from;to`. Cíl pole piš s konečným názvem
+tabulky. Položky, které se v reportu nepoužívají, skript vypíše jako `POZOR` (překlep, nebo už přejmenováno).
+`fields` ukáže, jaká pole report používá. Odkazy, které v modelu neexistují, najde pbip_audit.
+
+Hierarchie a úrovně hierarchií se přejmenují jen se změnou tabulky. Vlastní popisky polí ve vizuálu (`displayName`) zůstávají.
+
+### layout a snap – rozložení
+
+```powershell
+python cleaner.py layout Prodej.pbip --from "Přehled" --by title
+python cleaner.py snap Prodej.pbip --grid 8 --pages "Přehled" "Detail"
+```
+
+`layout` páruje vizuál na cílové stránce se vzorem podle `--by`:
+- `title` (výchozí): typ + titulek,
+- `type`: jen typ, hodí se pro jeden slicer nebo logo na stránku,
+- `fields`: typ + pole.
+
+Kopíruje `x`, `y`, `width`, `height`, s `--z` i pořadí vrstev. Když dvojice není jednoznačná, vizuál přeskočí a vypíše proč.
+
+### theme-reset – vzhled podle motivu
+
+```powershell
+python cleaner.py theme-reset Prodej.pbip --types tableEx pivotTable
+```
+
+Odstraní barvy zadané napevno (literál `#RRGGBB`) a písmo (`fontFamily`, `fontSize`, `textSize`). Barvy z motivu,
+podmíněné formátování řízené mírou a formát vázaný na konkrétní pole nechá. `--field-bound` odstraní i ten,
+`--page-format` i pozadí stránek, `--what colors` nebo `--what fonts` vybere jen jedno.
+
+### texts-export / texts-import – titulky a alternativní texty
+
+```powershell
+python cleaner.py texts-export Prodej.pbip texty.csv
+# uprav texty.csv v Excelu (oddělovač ;, UTF-8)
+python cleaner.py texts-import Prodej.pbip texty.csv --apply
+```
+
+Mění se jen buňky, které se liší od reportu. Prázdná buňka text smaže. `[dynamic]` označuje text řízený mírou,
+ten zůstane, dokud ho nepřepíšeš. Viditelnost titulku import nemění. Export vypíše, kolik vizuálů nemá alternativní
+text (kontrola přístupnosti v pbip_audit).
+
+### sync-slicers – synchronizace slicerů
+
+Slicery se stejným polem (výchozí aspoň 2, `--min`) dostanou společnou skupinu synchronizace. Pokud už některý ve
+skupině je, ostatní se k ní přidají. Slicery v různých skupinách skript přeskočí, protože to může být záměr.
+Existující skupiny nemění. Po zápisu v Desktopu ověř výběr ve sliceru: po synchronizaci platí na všech stránkách stejný.
+
+### cleanup – úklid
+
+| Kategorie | Co najde | Smaže s `--delete` |
+|---|---|---|
+| `hidden` | skryté vizuály, které žádný bookmark neukazuje | ano |
+| `empty` | vizuály bez polí (kromě textů, obrázků, tvarů a tlačítek) | ano |
+| `groups` | skupiny bez vizuálů | ano |
+| `bookmarks` | bookmarky na neexistující stránku | ano, včetně záznamu v `bookmarks.json` |
+| `bookmarks` | bookmarky s odkazy na neexistující vizuály | jen vypíše |
+
+Skrytý vizuál, na který odkazuje bookmark, zůstane vždy.
+
+## Testy
+
+```powershell
+python -m pytest -q pbip_cleaner/tests
+```

@@ -15,4 +15,4 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install pytest
-      - run: python -m pytest -q pbip_audit/tests
+      - run: python -m pytest -q pbip_audit/tests pbip_cleaner/tests
