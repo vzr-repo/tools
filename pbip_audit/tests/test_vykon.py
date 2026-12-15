@@ -75,6 +75,8 @@ def kody(koren, miry, **k):
     ({"Heavy": DRAHA, "A": "VAR _E = [Heavy]\nRETURN IF ( ISINSCOPE ( Dim_Person[N] ), 1, _E )"}, {"P04"}),
     ({"Heavy": DRAHA, "A": "VAR _E = [Heavy]\nRETURN SWITCH ( TRUE (), 1 = 2, _E, 1 = 3, 5 )"}, {"P04"}),
     ({"Heavy": DRAHA, "A": "VAR _E = [Heavy]\nRETURN IF ( _E > 0, 1, _E )"}, set()),                      # podmínka ji potřebuje vždy
+    ({"Heavy": DRAHA, "A": "VAR _E = [Heavy]\nVAR _S = IF ( ISINSCOPE ( Fact[Org] ), _E, _E * 2 )\nRETURN IF ( ISINSCOPE ( Dim_Person[N] ), 1, _S )"}, {"P04"}),   # přes další proměnnou
+    ({"Heavy": DRAHA, "A": "VAR _E = [Heavy]\nVAR _S = _E * 2\nRETURN _S + 1"}, set()),
     ({"A": " + ".join(f"CALCULATE ( {a} ( Fact[V] ), Fact[K] = 1 )" for a in ("SUM", "MIN", "MAX"))}, {"P05"}),
     ({"A": " + ".join(f"CALCULATE ( {a} ( Fact[V] ), REMOVEFILTERS ( Dim_Org ) )" for a in ("SUM", "MIN", "MAX"))}, set()),
     ({k: f"VAR _x = SUM ( Fact[V] ) + MIN ( Fact[V] ) * MAX ( Fact[V] )\nRETURN _x * {i}" for i, k in enumerate("ABC", 2)}, {"P06"}),
@@ -181,6 +183,18 @@ def test_uroven_podle_pouziti(tmp_path, typ, uroven):
     vv = [vizual(pole=[mira_ref("Jina")])] + ([vizual(typ, [mira_ref("A")])] if typ else [])
     n = next(x for x in spust(projekt(tmp_path, {"A": "SUM ( Fact[V] ) + 0", "Jina": "SUM ( Fact[V] )"}, vizualy=vv)) if x.kod == "P07")
     assert n.uroven == uroven and n.mimo_vizual is (typ is None)
+
+
+def test_slicer_bez_vztahu(tmp_path):
+    """Míra ve filtru sliceru není nález; odpojená tabulka, kterou čte míra, je jen info."""
+    v = vizual("slicer", [sloupec("Dim_Org", "Org")])
+    v["filterConfig"] = {"filters": [mira_ref("M", "Dim_Person") | {"filter": {}}]}
+    vv = [v, vizual("slicer", [sloupec("Dim_Type", "Org")]), vizual("slicer", [sloupec("Dim_Person", "Org")])]
+    p = projekt(tmp_path, {"A": "SELECTEDVALUE ( Dim_Type[Org] )"}, vizualy=vv)
+    p.miry[0].tabulka = "Fact"
+    from pbip import Mira
+    p.miry.append(Mira("Dim_Person", "M", "1"))
+    assert {(n.popis.split("[")[0].split()[-1], n.uroven) for n in spust(p) if n.kod == "R14"} == {("Dim_Type", "info"), ("Dim_Person", "varovani")}
 
 
 def test_kontroly_vizualu(tmp_path):

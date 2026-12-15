@@ -33,9 +33,11 @@ PRAHY_EN = {"repeat": "opakovani", "depth": "hloubka", "visuals": "vizualy", "ob
 
 DOPORUCENI = LDict({
     "D14": ("Výraz počítej uvnitř iterátoru (VAR se vyhodnotí jednou, kde je napsaná, ne pro každý řádek). Je-li násobení počtem řádků "
-            "záměr, napiš ho jako proměnná * COUNTROWS ( … ).",
+            "záměr, napiš ho jako proměnná * COUNTROWS ( … ). Častý projev: proměnná závisí na SELECTEDVALUE iterovaného sloupce, "
+            "v součtu je prázdná a celkový součet pak chybí.",
             "Calculate the expression inside the iterator (a VAR is evaluated once, where it is written, not per row). If multiplying by the "
-            "row count is intended, write it as variable * COUNTROWS ( … )."),
+            "row count is intended, write it as variable * COUNTROWS ( … ). A common symptom: the variable depends on SELECTEDVALUE of the "
+            "iterated column, is blank in the total and the grand total is then missing."),
     "D16": ("Seznam patří do dat: příznak nebo skupina v dimenzi (mapovací tabulka). Jinak se při změně zapomene upravit některá z měr.",
             "The list belongs in the data: a flag or group in the dimension (mapping table). Otherwise one of the measures gets forgotten when it changes."),
     "M25": ("Rozděl dotazy na staging (načtení) a finální (spojení), aby žádný neodkazoval zpět na sebe.",
@@ -166,6 +168,25 @@ def _promenna(promenne, text: str, pozice: int):
     return next((x for x in reversed(promenne) if x.nazev.casefold() == n and x.konec <= pozice), None)
 
 
+def _v_jedne_podmince(podminky, pr, uziti) -> bool:
+    return any(v.zacatek >= pr.konec and all(v.zacatek < u < v.konec for u in uziti) and
+               not all(any(od <= u < do for u in uziti) for od, do in v.rozsahy[1:]) for v in podminky)
+
+
+def _konecna_uziti(mk: str, promenne, uziti: list[int]) -> list[int]:
+    """Použití uvnitř jiné VAR nahradí místy, kde se používá ta VAR (VAR a = …, VAR b = a + 1, RETURN IF ( x, 1, b ) -> větev IF)."""
+    hotovo, fronta, out = set(), list(uziti), []
+    while fronta:
+        u = fronta.pop()
+        obal = next((x for x in promenne if x.zacatek <= u < x.konec), None)
+        if not obal:
+            out.append(u)
+        elif obal.deklarace not in hotovo:
+            hotovo.add(obal.deklarace)
+            fronta += [x.start() for x in re.finditer(rf"(?<![\w.\[]){re.escape(obal.nazev)}(?![\w.])", mk, re.I) if x.start() >= obal.konec]
+    return out
+
+
 # ------------------------------------------------------------------ DAX jedné míry
 @kontrola
 def vykon_mer(p: Projekt):
@@ -261,6 +282,7 @@ def vykon_mer(p: Projekt):
             if cena < mez["calculate"]:
                 continue
             uziti = [x.start() for x in re.finditer(rf"(?<![\w.\[]){re.escape(pr.nazev)}(?![\w.])", mk, re.I) if x.start() >= pr.konec]
+            uziti = _konecna_uziti(mk, promenne, uziti) if not _v_jedne_podmince(podminky, pr, uziti) else uziti
             for v in podminky:
                 if v.zacatek < pr.konec or not uziti or not all(v.zacatek < u < v.konec for u in uziti):
                     continue
@@ -435,12 +457,15 @@ def _filtry(v) -> list[dict]:
 def vykon_vizualu(p: Projekt):
     r, mez, out = rozbor(p), prahy(p), []
     sloupce = {(s.tabulka, s.nazev) for s in p.sloupce}
-    pomale = {n.objekt: n.kod for n in (vykon_mer(p) if p.miry else []) if n.kod in POMALE}
+    pomale = defaultdict(set)
+    for n in vykon_mer(p) if p.miry else []:
+        if n.kod in POMALE:
+            pomale[n.objekt].add(n.kod)
     for v, _, vse in r.vizualy:
         kde = p.kde(v)
         hit = [m for m in (r.miry[x] for x in sorted(vse)) if f"{m.tabulka}{m.plny}" in pomale]
         if hit:
-            s = ", ".join(f"[{m.nazev}] ({pomale[f'{m.tabulka}{m.plny}']})" for m in hit[:4]) + (" …" if len(hit) > 4 else "")
+            s = ", ".join(f"[{m.nazev}] ({'+'.join(sorted(pomale[f'{m.tabulka}{m.plny}']))})" for m in hit[:4]) + (" …" if len(hit) > 4 else "")
             out.append(_nalez("P11", "varovani", "vykon", kde, L(f"Vizuál počítá míry s nálezem: {s}.", f"The visual evaluates measures with a finding: {s}."), 0))
         tabulky = {t for t, _ in _sloupce_dotazu(v, sloupce)}
         # jen míry v datech vizuálu: míra v titulku nebo filtru se pro každou buňku nepočítá
