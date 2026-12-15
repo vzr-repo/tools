@@ -158,7 +158,7 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | R11 | report | visuals reference a non-existent field (the visual shows an error) |
 | R12 | report | report without a custom theme |
 | R13 | report | orphaned formatting (colour for a value of a deleted field) – harmless, just clutter |
-| R14 | report | slicer on a table without an active relationship (the selection filters nothing) |
+| R14 | report | slicer on a table without an active relationship (the selection filters nothing); info only when measures read the table |
 | S01 | RLS | role filter / OLS references a non-existent table or column |
 | S02 | RLS | **the role filter never reaches a data table** – users of the role see the whole table; the reason is given per table (no relationship / against the filter direction / inactive relationship) |
 | S03 | RLS | relationship applies the security filter in both directions (securityFilteringBehavior) |

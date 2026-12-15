@@ -129,7 +129,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | M17 | model | duplicitní míry (stejný DAX bez ohledu na mezery) a míry, které jen obalují jinou míru |
 | M18 | model | vztahy mnoho:mnoho |
 | M19 | model | počítané sloupce na faktové tabulce |
-| R14 | report | slicer z tabulky bez aktivního vztahu (výběr nic nefiltruje) |
+| R14 | report | slicer z tabulky bez aktivního vztahu (výběr nic nefiltruje); když tabulku čtou míry, jen info |
 | S01 | RLS | filtr role / OLS odkazuje na neexistující tabulku nebo sloupec |
 | S02 | RLS | **filtr role nedojde k tabulce s daty** – uživatel ji uvidí celou; u každé tabulky důvod (žádný vztah / proti směru / neaktivní vztah) |
 | S03 | RLS | vztah posílá bezpečnostní filtr oběma směry (securityFilteringBehavior) |

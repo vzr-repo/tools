@@ -807,13 +807,15 @@ def slicer_bez_vztahu(p: Projekt):
         return []
     zapojene = {v.tabulka_z for v in p.vztahy if v.aktivni} | {v.tabulka_do for v in p.vztahy if v.aktivni}
     tabulky = {t.nazev: t for t in p.tabulky}
+    miry = {(m.tabulka, m.nazev) for m in p.miry}                                # míra ve filtru sliceru není to, co slicer vybírá
+    cte_mira = {t for m in p.miry for t, _ in dax_odkazy(m.dax)[1]}              # odpojená tabulka, kterou čtou míry = nejspíš záměr
     out = []
     for v in p.vizualy:
         if v.typ != "slicer" or v.skryty:
             continue
-        for t, c in v.pole(bez_selektoru=True):
+        for t, c in sorted(v.pole(bez_selektoru=True) - miry):
             if t in tabulky and t not in zapojene and "NAMEOF" not in tabulky[t].m_vyraz.upper():
-                out.append(Nalez("R14", "varovani", "report", p.kde(v), L(f"Slicer filtruje {t}[{c}], ale tabulka nemá aktivní vztah.", f"Slicer filters {t}[{c}], but the table has no active relationship."),
+                out.append(Nalez("R14", "info" if t in cte_mira else "varovani", "report", p.kde(v), L(f"Slicer filtruje {t}[{c}], ale tabulka nemá aktivní vztah.", f"Slicer filters {t}[{c}], but the table has no active relationship."),
                                  L("Výběr nic nezmění (pokud ho nečte míra přes SELECTEDVALUE) – připoj tabulku vztahem.",
                                    "The selection changes nothing (unless a measure reads it via SELECTEDVALUE) – connect the table with a relationship.")))
     return out
