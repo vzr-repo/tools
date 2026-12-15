@@ -3,7 +3,8 @@
 
 Úrovně: chyba (rozbité / bude se chovat špatně), varovani (zhoršuje použitelnost nebo výkon), info (ke zvážení).
 Oblasti: model, report, ai (připravenost pro Copilot / AI agenty – popisy, srozumitelné názvy, méně šumu),
-rls (zabezpečení na úrovni řádků a objektů – jestli filtry rolí dojdou ke všem datům a nic se nerozbije).
+rls (zabezpečení na úrovni řádků a objektů – jestli filtry rolí dojdou ke všem datům a nic se nerozbije),
+dax (kvalita výrazů), vykon (rychlost – kontroly P… jsou v modulu vykon.py).
 """
 from __future__ import annotations
 
@@ -48,6 +49,18 @@ NADPISY = LDict({
     "D10": ("USERELATIONSHIP bez vztahu", "USERELATIONSHIP without a relationship"),
     "D11": ("Časová funkce nad datem z faktu", "Time intelligence on a fact date"), "D12": ("Složité míry", "Complex measures"),
     "D13": ("Kvalifikace odkazů", "Reference qualification"),
+    "D14": ("Iterátor nad hotovou proměnnou", "Iterator over a ready-made variable"), "D15": ("SUMMARIZE s výpočtem", "SUMMARIZE with a calculation"),
+    "D16": ("Opakovaný seznam hodnot v DAX", "Repeated list of values in DAX"),
+    "M25": ("Cyklus dotazů Power Query", "Power Query circular reference"), "M26": ("Power Query odkazuje na počítanou tabulku", "Power Query refers to a calculated table"),
+    "M27": ("Table.Distinct po řazení bez Table.Buffer", "Table.Distinct after sorting without Table.Buffer"),
+    "R15": ("Moc objektů na stránce", "Too many objects on a page"),
+    "P01": ("Iterace se ztraceným filtrem", "Iteration with a lost filter"), "P02": ("Drahá míra v iterátoru", "Expensive measure in an iterator"),
+    "P03": ("Vnořené iterátory", "Nested iterators"), "P04": ("Drahá proměnná mimo větev", "Expensive variable outside its branch"),
+    "P05": ("Opakovaná sada filtrů", "Repeated set of filters"), "P06": ("Stejná proměnná ve více mírách", "Same variable in several measures"),
+    "P07": ("Míra nikdy není prázdná", "Measure is never blank"), "P08": ("Dlouhý řetěz měr", "Long measure chain"),
+    "P09": ("RANKX nad celou množinou", "RANKX over the whole set"), "P10": ("Dotaz využitý na mnoha místech", "Query used in many places"),
+    "P11": ("Vizuály s pomalou mírou", "Visuals with a slow measure"), "P12": ("Tabulka s mnoha kombinacemi", "Table with many combinations"),
+    "P13": ("Položky bez dat ve vizuálu", "Items with no data in a visual"), "P14": ("Filtr vizuálu přes míru", "Visual filter on a measure"),
 })
 DATOVE_VIZUALY = {"barChart", "clusteredBarChart", "columnChart", "clusteredColumnChart", "lineChart", "areaChart", "pieChart",
                   "donutChart", "tableEx", "pivotTable", "map", "azureMap", "filledMap", "scatterChart", "funnel", "waterfallChart",
@@ -81,12 +94,14 @@ def _procentni(m) -> bool:
 class Nalez:
     kod: str
     uroven: str          # chyba / varovani / info
-    oblast: str          # model / report / ai / rls
+    oblast: str          # model / report / ai / rls / dax / vykon
     objekt: str
     popis: str
     doporuceni: str = ""
     navrh: str = ""      # navržený nový DAX celé míry (kontroly D…)
     presny: bool = False  # True = přepis dává stejný výsledek; False = ověřit v Desktopu
+    priorita: int = 1    # 0 = v rámci úrovně první (kontroly P…)
+    mimo_vizual: bool = False  # nález rychlosti u míry, kterou žádný vizuál nepoužívá – v MD a HTML se jen spočítá
 
     @property
     def id(self) -> str:
@@ -719,8 +734,8 @@ def vykon_stranky(p: Projekt):
     out = []
     for s in p.stranky:
         n = sum(1 for v in p.vizualy if v.stranka == s.nazev and not v.skryty and v.typ in DATOVE_VIZUALY | {"card", "cardVisual", "slicer", "multiRowCard"})
-        if n > 20:
-            out.append(Nalez("R06", "varovani", "report", s.zobrazeny, L(f"Stránka má {n} datových vizuálů.", f"Page has {n} data visuals."),
+        if n > vykon.prahy(p)["vizualy"]:                                        # do 20 jen ke zvážení
+            out.append(Nalez("R06", "varovani" if n > 20 else "info", "report", s.zobrazeny, L(f"Stránka má {n} datových vizuálů.", f"Page has {n} data visuals."),
                              L("Každý vizuál = dotaz do modelu. Nad ~20 se stránka znatelně zpomalí – slouč karty, rozděl stránku.",
                                "Each visual = a query to the model. Above ~20 the page slows down noticeably – merge cards, split the page.")))
     for v in p.vizualy:
@@ -823,7 +838,7 @@ def theme(p: Projekt):
 
 # ------------------------------------------------------------------ kvalita DAX (D…)
 DAX_UROVEN = {"D01": "varovani", "D02": "varovani", "D03": "info", "D04": "varovani", "D05": "info", "D06": "info",
-              "D07": "info", "D11": "varovani", "D13": "info"}
+              "D07": "info", "D11": "varovani", "D13": "info", "D15": "varovani"}
 DAX_DOPORUCENI = LDict({
     "D01": ("Filtr přes celou tabulku je pomalý a filtruje i přes rozšířenou tabulku. Použij podmínku na sloupci "
             "(s KEEPFILTERS, pokud se mají zachovat stávající filtry).",
@@ -857,6 +872,10 @@ DAX_DOPORUCENI = LDict({
             "Split the measure into smaller named measures or variables (VAR); a long nested expression is hard to debug and read."),
     "D13": ("Sloupce piš vždy s tabulkou (Prodej[Kč]), míry vždy bez ní ([Tržby]) – jinak nejde na první pohled poznat, co je co.",
             "Always write columns with their table (Sales[Amount]) and measures without it ([Revenue]) – otherwise you can't tell them apart at a glance."),
+    "D15": ("SUMMARIZE používej jen pro seskupení, výpočty přidej přes ADDCOLUMNS ( SUMMARIZE ( … ), \"název\", CALCULATE ( … ) ) – "
+            "rychlejší a bez nečekaných výsledků z kontextu seskupení.",
+            "Use SUMMARIZE only for grouping and add calculations with ADDCOLUMNS ( SUMMARIZE ( … ), \"name\", CALCULATE ( … ) ) – "
+            "faster and without surprises from the grouping context."),
 })
 
 
@@ -867,7 +886,8 @@ def _dax_kontext(p: Projekt) -> dict:
         vztahy.append((_jmeno(zt), zc, _jmeno(dt), dc, v.aktivni))
     return {"miry": {m.nazev for m in p.miry}, "sloupce": {(s.tabulka, s.nazev) for s in p.sloupce},
             "typy": {(s.tabulka, s.nazev): s.typ for s in p.sloupce},
-            "kalendare": {t.nazev for t in p.tabulky if t.kategorie.lower() == "time"}, "vztahy": vztahy}
+            "kalendare": {t.nazev for t in p.tabulky if t.kategorie.lower() == "time"}, "vztahy": vztahy,
+            "fakta": _faktove(p)}
 
 
 @kontrola
@@ -932,6 +952,9 @@ def dax_chyby(p: Projekt):
                                f"Complex measure: {sk['znaky']} characters, nesting {sk['hloubka']}, CALCULATE {sk['calculate']}×"
                                + ("" if sk["var"] else ", no variables") + "."), DAX_DOPORUCENI["D12"]))
     return out
+
+
+import vykon  # noqa: E402 – kontroly P… se registrují po definici Nalez a @kontrola
 
 
 def spust(p: Projekt) -> list[Nalez]:
