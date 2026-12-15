@@ -41,14 +41,15 @@ a copy with roles) and on synthetic tests. Tests: `python -m pytest pbip_audit/t
 
 | Script | What it does | Output |
 |---|---|---|
-| `audit.py <project> [--all] [--html]` | 58 checks of the model, report, DAX quality, AI readiness and security (RLS/OLS) + AI readiness score 0–100; measure rewrite proposals; graphical HTML report; optional client settings, baseline and exit codes for CI | `audit_<name>.md`, `.csv` |
+| `audit.py <project> [--all] [--html]` | 79 checks of the model, report, DAX quality, performance, AI readiness and security (RLS/OLS) + AI readiness score 0–100; measure rewrite proposals; graphical HTML report; optional client settings, baseline and exit codes for CI | `audit_<name>.md`, `.csv`, `.html`, `dax_<name>.md`, `runtime_checks_<name>.dax` |
 | `ai_dokumentace.py <project>` | the whole model (tables, columns, measures with DAX, Power Query, relationships, roles) and report pages with their fields in one Markdown file – context for an LLM | `model_<name>.md` |
 | `porovnej.py <before> <after>` | compare two states: AI score per component, findings per check, resolved / new errors and warnings | `porovnani_<a>_<b>.md` |
 | `oprav.py <project> --template f.csv` → `oprav.py <project> f.csv [--write]` | fix template from findings → fill in values (by hand or with AI) → preview → write into TMDL: descriptions, hiding, display folders, format strings, measure expressions (DAX) | edits `*.tmdl` |
 | `menu_stranek.py <project>` | slide-out "☰ Pages" menu on every page (bookmarks that keep slicer selections) | edits the project |
 | `pbip.py` | library: `Projekt(path)` → pages, visuals, bookmarks, tables, columns, measures, relationships, roles | – |
 | `kontroly.py` | the individual checks (a new check = a new function decorated with `@kontrola`) | – |
-| `dax.py` | static DAX analysis (function calls, arguments) and mechanical rewrites for checks D01–D13 | – |
+| `dax.py` | static DAX analysis (function calls, arguments) and mechanical rewrites for checks D… | – |
+| `vykon.py` | performance checks (P…, D14, D16, M25–M27, R15) and the generator of `runtime_checks_<name>.dax` | – |
 | `html_report.py` | graphical HTML report (called by `audit.py --html`) | – |
 
 Run the commands below from the folder **above** `pbip_audit` (repo root / unzipped zip). If you are already inside
@@ -141,12 +142,16 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | M22 | model | circular measure dependency ([A] → [B] → [A]) |
 | M23 | AI | inconsistent terms according to the client glossary ("CC" instead of "Cost Center") – only with `--settings` |
 | M24 | model | incomplete measure family ("Sales Actual" exists, "Sales Budget" is missing) – only with `--settings` |
+| R15 | report | more than 40 objects on a page including buttons, texts and shapes (info) |
+| M25 | model | Power Query queries refer to each other in a circle (error) |
+| M26 | model | Power Query refers to a calculated table or entity it can't see (error) |
+| M27 | model | `Table.Distinct` by key after `Table.Combine` / `Table.Sort` without `Table.Buffer` – which row is kept is not guaranteed |
 | R01 | report | data visuals without a title |
 | R02 | report | colours hard-coded in a visual instead of the theme |
 | R03 | report | hidden pages |
 | R04 | report | visual extends beyond the page canvas |
 | R05 | report | overlapping data visuals |
-| R06 | report | too many visuals on a page / too many fields in a visual (performance) |
+| R06 | report | too many data visuals on a page (16–20 info, over 20 warning) / too many fields in a visual |
 | R08 | report | slicers with a saved default selection |
 | R09 | report | bookmarks that change filters |
 | R10 | AI | visuals without alt text |
@@ -173,6 +178,7 @@ the same model. Check Lineage / Impact analysis in the Service before deleting.
 - `terms` – preferred name → variants (M23). Matches whole words including camelCase, so "CC" finds
   "TotalCC" and "CC Costs" but not "Account".
 - `families` – measure suffixes / prefixes that should exist together, e.g. `["Actual", "Budget"]` (M24).
+- `thresholds` – performance check thresholds: `calculate`, `repeat`, `depth`, `visuals`, `objects`.
 - `exceptions` – suppressed findings: `{"id": "…"}` (id is the last CSV column) or
   `{"code": "M21", "object": "*Currency*"}` (pattern with `*` and `?`). **A reason (`reason`) is required** – an
   exception without one stops the audit. The summary shows how many findings were suppressed.
@@ -189,7 +195,7 @@ top of the Markdown and returns 3 – instead of a silently "clean" result.
 
 | Code | Area | What it finds |
 |---|---|---|
-| D01 | DAX | FILTER over a whole table as a CALCULATE filter → column predicate (with KEEPFILTERS) |
+| D01 | DAX | FILTER over a whole table as a CALCULATE filter → column predicate (with KEEPFILTERS); on a fact also when the condition uses a measure (no proposal) |
 | D02 | DAX | division with `/`, `IF ( b = 0 … )` or `IFERROR ( a / b … )` → DIVIDE |
 | D03 | DAX | `SUMX ( T, T[c] )` (also AVERAGEX, MINX, MAXX, COUNTX) → SUM / AVERAGE / … |
 | D04 | DAX | `COUNTROWS ( FILTER ( T, … ) )` → `CALCULATE ( COUNTROWS ( T ), … )` |
@@ -202,10 +208,27 @@ top of the Markdown and returns 3 – instead of a silently "clean" result.
 | D11 | DAX | time-intelligence function (TOTALYTD, SAMEPERIODLASTYEAR …) on a date from a fact table → date table column |
 | D12 | DAX | complex measure (nesting depth ≥ 7, 4+ CALCULATE, or > 500 characters without VAR) |
 | D13 | DAX | column without its table (`[Amount]`) / measure with a table (`Sales[Revenue]`) |
+| D14 | DAX | iterator whose whole expression is a variable calculated outside it: SUMX returns value × row count (error), MAXX etc. does nothing (warning) |
+| D15 | DAX | `SUMMARIZE` with its own calculation → `ADDCOLUMNS ( SUMMARIZE ( … ), … )` |
+| D16 | DAX | the same hard-coded list of values in 2+ measures → a flag in the dimension |
+| P01 | performance | iterator with an inner `CALCULATETABLE` that removes the iteration filter and whose result is scanned again |
+| P02 | performance | a measure inside an iterator that has 4+ CALCULATE including its dependencies |
+| P03 | performance | nested iterators, the inner one calls a measure or CALCULATE |
+| P04 | performance | expensive variable needed only in some branches of IF / SWITCH (info on cards) |
+| P05 | performance | the same set of filters in 3+ CALCULATE of one measure (info) |
+| P06 | performance | the same longer variable in 3+ measures (info) |
+| P07 | performance | measure is never blank: `+ 0`, `COALESCE ( x, 0 )` (info on cards) |
+| P08 | performance | dependency chain longer than 7 measures (info) |
+| P09 | performance | `RANKX` over a set with its filter removed (ALL, REMOVEFILTERS, ALLSELECTED) |
+| P10 | performance | non-trivial Power Query query that 3+ others depend on (info) |
+| P11 | performance | **visual that evaluates, even indirectly, a measure with D14, P01–P03 or P09 – start here** |
+| P12 | performance | table / matrix with columns from several tables and an expensive measure |
+| P13 | performance | "Show items with no data" is on |
+| P14 | performance | active visual filter on a measure |
 
 ### DAX quality and rewrite proposals
 
-Checks D01–D13 read DAX statically (no Desktop, no data) and, where a pattern can be rewritten mechanically, propose
+Checks D01–D16 read DAX statically (no Desktop, no data) and, where a pattern can be rewritten mechanically, propose
 the new expression of the whole measure – in `dax_<name>.md` (before / after) and in the HTML report:
 
 - an **exact rewrite** returns the same result (D03, D05, D06, D07, D13, D01 with `ALL ( column )`, D02 – returns blank
@@ -217,12 +240,29 @@ The analysis knows neither the data nor the visual context: it can't tell whethe
 in business terms, and it doesn't rewrite complex measures (D12). That's a job for an AI over `model_<name>.md` – it can
 explain what a measure does and propose a rewrite with reasoning; write the result back with `oprav.py` (action `dax`).
 
+### Performance (P01–P14)
+
+Speed is often decided not by the size of the fact but by **how many times an expression is evaluated**: visual cells ×
+iterated rows × cost of the inner expression. The P checks look for places where these three multiply. Start with P11 –
+those are the visuals users actually wait for. Rules:
+
+- **It is a static estimate, not a measurement.** A finding is a candidate; measure before you rewrite (DAX Studio, Server
+  Timings, *Clear cache then run*, at least 3×, median).
+- Correctness is separate from speed: D14 and M25–M27 change or break the result, so they are in the DAX and Model areas.
+- A measure that no visual uses is only info and is just counted in the MD / HTML (the full list is in the CSV).
+- The audit starts with a storage mode overview; DirectQuery moves P02 up.
+- Thresholds (4 CALCULATE, 3 repeats, 7 measures, 15 visuals, 40 objects) can be changed in `--settings` with `thresholds`.
+
+**`runtime_checks_<name>.dax`** – queries the audit only generates and you run in DAX Studio: Q01 dimension usage and
+orphaned keys for every active N:1 relationship, Q02 several values per entity and period (measures using SELECTEDVALUE on a
+fact), Q03 old vs proposed measure for rewrites to verify (split the way the visual using the measure splits it).
+
 ### HTML report (`--html`)
 
 `audit_<name>.html` is a single file with no external resources (open it in a browser, e-mail it, print to PDF):
 status metrics, AI score per component, findings by area and severity (filters and search), a recommendation for each
 group, DAX before / after and **Next steps** – an order of work derived by rules from the findings (errors → model
-warnings → RLS → DAX → weakest AI score components → report → re-run with `--baseline`). Light and dark mode follow
+warnings → RLS → DAX → performance → weakest AI score components → report → re-run with `--baseline`). Light and dark mode follow
 the system. The report is in English with `--lang en`, otherwise in Czech.
 
 The one thing Python can't write meaningfully is the **narrative summary for the client** (what the numbers mean for
@@ -243,7 +283,8 @@ structure. (Until 11/2026 the score had only the first four components – older
 ## Recommended workflow for auditing someone else's report
 
 1. Save the report as PBIP (PBIR + TMDL) into its own folder and put it under git – every change can be reverted.
-2. `audit.py --html` → errors first (M10, M11, M20, M22, R11, S01, S05, D08, D10), then warnings (for RLS mainly S02).
+2. `audit.py --html` → errors first (M10, M11, M20, M22, M25, M26, R11, S01, S05, D08, D10, D14), then warnings (for RLS mainly S02,
+   for performance P11).
    If the client has its own terminology, prepare `client.json` (glossary, measure families) and run with `--settings`.
 3. `oprav.py --template` + `ai_dokumentace.py` → give an AI both the documentation and the template and let it fill in
    descriptions, folders and formats; review, then `oprav.py … --write` – the fastest way to an AI score above 80.

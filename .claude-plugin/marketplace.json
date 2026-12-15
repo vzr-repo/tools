@@ -11,7 +11,7 @@
     {
       "name": "pbip-audit",
       "source": "./pbip_audit",
-      "description": "Audit any Power BI project (PBIP) without Power BI Desktop: 58 checks, AI readiness score, DAX rewrites, RLS, HTML report, model docs for LLMs, before/after comparison and bulk TMDL fixes.",
+      "description": "Audit any Power BI project (PBIP) without Power BI Desktop: 79 checks, AI readiness score, DAX rewrites, RLS, HTML report, model docs for LLMs, before/after comparison and bulk TMDL fixes.",
       "category": "data"
     }
   ]

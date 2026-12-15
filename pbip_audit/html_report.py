@@ -13,10 +13,11 @@ from collections import Counter
 from datetime import date
 
 import jazyk
+import vykon
 from jazyk import L, LDict, OBLAST, UROVEN_MN
 
 UROVNE_KLICE = [("chyba", "critical", "✕"), ("varovani", "warning", "!"), ("info", "info", "i")]
-OBLASTI_KLICE = ["model", "dax", "rls", "ai", "report"]
+OBLASTI_KLICE = ["model", "dax", "vykon", "rls", "ai", "report"]
 SKORE_POPIS = LDict({"popisy měr": ("Míry s popisem", "Measures with a description"),
                      "popisy viditelných sloupců": ("Viditelné sloupce s popisem", "Visible columns with a description"),
                      "popisy tabulek": ("Tabulky s popisem", "Tables with a description"),
@@ -102,6 +103,14 @@ def kroky(p, nalezy, sk, problemy, navrhy) -> list[tuple[str, str]]:
                       "porovnej čísla v Desktopu, než je převezmeš.",
                       "Rewrites to verify (filters over a whole table, time intelligence on a fact date …) change the result – "
                       "compare the numbers in Desktop before you take them.")))
+    rychlost = Counter(n.kod for n in nalezy if n.oblast == "vykon" and n.uroven != "info")
+    if rychlost:
+        vizualu = rychlost.pop("P11", 0)
+        out.append((L("Změř a zrychli, na co uživatelé čekají", "Measure and speed up what users wait for"),
+                    (L(f"Pomalé míry počítá {vizualu} vizuálů (P11) – začni u nich. ", f"{vizualu} visuals evaluate slow measures (P11) – start with them. ") if vizualu else "")
+                    + "; ".join(f"{k} {NAZEV.get(k, '')} ({c}×)" for k, c in rychlost.most_common())
+                    + L(" Nálezy jsou statické, před přepisem změř čas v DAX Studiu; dotazy nad daty jsou v `runtime_checks_<název>.dax`.",
+                        " The findings are static, measure the time in DAX Studio before rewriting; data queries are in `runtime_checks_<name>.dax`.")))
     slabe = sorted(((v, k) for k, v in sk.items() if k != "skore" and v < 80), key=lambda x: x[0])
     for v, k in slabe[:4]:
         out.append((L(f"Zvedni skóre AI: {SKORE_POPIS.get(k, k).cs.lower()} ({v} %)", f"Raise the AI score: {SKORE_POPIS.get(k, k).en.lower()} ({v} %)"),
@@ -219,7 +228,7 @@ def html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny=None, shrnuti:
                  f"<div class='val'>{pocty[u]}</div><div class='sub'>" + popis_urovne[u] + "</div></div>")
     h.append("</div><div class='grid g4' style='margin-top:14px'>")
     for lbl, val, sub in (("Model", t(len(p.tabulky), "tabulka", "tabulky", "tabulek", "table", "tables"),
-                           " · ".join((t(len(p.sloupce), "sloupec", "sloupce", "sloupců", "column", "columns"),
+                           (f"{vykon.rezimy(p)} · " if vykon.rezimy(p) else "") + " · ".join((t(len(p.sloupce), "sloupec", "sloupce", "sloupců", "column", "columns"),
                                        t(len(p.miry), "míra", "míry", "měr", "measure", "measures"),
                                        t(len(p.vztahy), "vztah", "vztahy", "vztahů", "relationship", "relationships")))),
                           ("Report", t(len(p.stranky), "stránka", "stránky", "stránek", "page", "pages"),
@@ -293,7 +302,7 @@ def html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny=None, shrnuti:
     h.append(f"<input type='search' id='q' placeholder='{L('Hledat objekt nebo text…', 'Search for an object or text…')}' aria-label='{L('Hledat', 'Search')}'></div>")
     dax_podle = {x["objekt"]: x for x in navrhy}
     for u, lbl, cls, ikona in UROVNE:
-        nn = [n for n in nalezy if n.uroven == u]
+        nn = [n for n in nalezy if n.uroven == u and not n.mimo_vizual]
         if not nn:
             continue
         h.append(f"<section data-sev='{u}'><h3 style='margin:18px 0 10px'><span class='dot d-{cls}' aria-hidden='true'>{ikona}</span> {lbl} ({len(nn)})</h3>")
@@ -320,6 +329,9 @@ def html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny=None, shrnuti:
                                      f"<div><div class='muted' style='font-size:12px'>{L('Po', 'After')}</div><pre>{e(n.navrh)}</pre></div></div></div>")
                 h.append("</div></details>")
         h.append("</section>")
+    mimo = sum(1 for n in nalezy if n.mimo_vizual)
+    if mimo:
+        h.append(f"<p class='muted'>{L(f'Nálezy rychlosti (info) u měr, které žádný vizuál tohoto reportu nepoužívá: {mimo} – viz CSV.', f'Performance findings (info) on measures that no visual of this report uses: {mimo} – see the CSV.')}</p>")
     if not nalezy:
         h.append(f"<div class='card'>{L('Bez nálezů.', 'No findings.')}</div>")
 

@@ -6,11 +6,12 @@
     python audit.py <projekt> --lang en   # výstupy anglicky (nebo proměnná prostředí PBIP_AUDIT_LANG=en)
 
 Výstup: audit_<nazev>.md (souhrn, skóre AI připravenosti, nálezy podle oblastí), audit_<nazev>.csv (všechny nálezy, se
-stabilním id), dax_<nazev>.md (navržené přepisy měr před / po, jsou-li) a s --html grafický audit_<nazev>.html.
+stabilním id), dax_<nazev>.md (navržené přepisy měr před / po, jsou-li), runtime_checks_<nazev>.dax (dotazy nad daty
+k ručnímu spuštění v DAX Studiu) a s --html grafický audit_<nazev>.html.
 --html       samostatný HTML report (metriky, nálezy podle závažnosti a oblasti, doporučení, Jak pokračovat).
 --shrnuti    text (Markdown) slovního shrnutí do HTML – typicky od AI; bez něj je v HTML hotový prompt.
 
---nastaveni  JSON klienta: glosář termínů (M23), rodiny měr (M24) a výjimky (potlačené nálezy s důvodem) – viz
+--nastaveni  JSON klienta: glosář termínů (M23), rodiny měr (M24), prahy kontrol rychlosti a výjimky (potlačené nálezy s důvodem) – viz
              nastaveni_priklad.json.
 --baseline   CSV z předchozího auditu: v souhrnu nové a vyřešené chyby/varování (páruje se podle id).
 --fail-on    nic (výchozí) / chyba / varovani – kdy vrátit nenulový exit kód.
@@ -27,6 +28,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 import jazyk
+import vykon
 from jazyk import SKORE, L, OBLAST, UROVEN_Z_EN
 from kontroly import NADPISY, Nalez, spust
 from pbip import Projekt, _jmeno, _rozdel_odkaz, najdi_reporty
@@ -38,11 +40,12 @@ POPIS_EN = """Audit a Power BI PBIP project: checks of the model, report, DAX, A
     python audit.py <project> --settings client.json --baseline audit/audit_X.csv --fail-on error   # CI / repeated audit
 
 Output: audit_<name>.md (summary, AI readiness score, findings by area), audit_<name>.csv (all findings with a stable
-id), dax_<name>.md (proposed measure rewrites before / after, if any) and with --html a graphical audit_<name>.html.
+id), dax_<name>.md (proposed measure rewrites before / after, if any), runtime_checks_<name>.dax (data queries to run
+yourself in DAX Studio) and with --html a graphical audit_<name>.html.
 --html       self-contained HTML report (metrics, findings by severity and area, recommendations, next steps).
 --summary    Markdown text of a narrative summary for the HTML – typically from an AI; without it the HTML shows a prompt.
 
---settings   client JSON: glossary of terms (M23), measure families (M24) and exceptions (suppressed findings with a
+--settings   client JSON: glossary of terms (M23), measure families (M24), performance thresholds and exceptions (suppressed findings with a
              reason) – see nastaveni_priklad.json (English keys terms / families / exceptions / reason work too).
 --baseline   CSV of a previous audit: new and resolved errors/warnings in the summary (matched by id).
 --fail-on    none (default) / error / warning – when to return a non-zero exit code.
@@ -94,6 +97,9 @@ def kontrola_nacteni(p: Projekt) -> list[str]:
     if not p.model_dir:
         return []                                                               # tenký report – model se nečte
     problemy = []
+    if p.mer_v_souborech is not None and p.mer_v_souborech != len(p.miry):
+        problemy.append(L(f"Načteno {len(p.miry)} měr, ale v souborech jich je {p.mer_v_souborech} – nenačtená míra není bezchybná.",
+                          f"Loaded {len(p.miry)} measures, but the files contain {p.mer_v_souborech} – a measure that wasn't read isn't a clean one."))
     if not p.tabulky:
         problemy.append(L(f"Model ({p.format_modelu or '?'}) nemá žádnou tabulku.", f"The model ({p.format_modelu or '?'}) has no table."))
     elif not p.sloupce:
@@ -113,13 +119,18 @@ def nacti_nastaveni(cesta) -> dict:
     if not cesta:
         return {}
     d = json.loads(Path(cesta).read_text(encoding="utf-8-sig"))
-    for en, cs in (("terms", "terminy"), ("families", "rodiny"), ("exceptions", "vyjimky")):
+    for en, cs in (("terms", "terminy"), ("families", "rodiny"), ("exceptions", "vyjimky"), ("thresholds", "prahy")):
         if en in d and cs not in d:
             d[cs] = d.pop(en)
     d["vyjimky"] = [{{"code": "kod", "object": "objekt", "reason": "duvod"}.get(k, k): h for k, h in v.items()}
                     for v in d.get("vyjimky", [])]
     if not d["vyjimky"]:
         d.pop("vyjimky")
+    from vykon import PRAHY, PRAHY_EN
+    for k, h in d.get("prahy", {}).items():
+        if not k.startswith("_") and (PRAHY_EN.get(k, k) not in PRAHY or not isinstance(h, int)):
+            raise ValueError(L(f"Neznámý práh nebo hodnota v {cesta}: {k} = {h!r} (celá čísla: {', '.join(PRAHY)}).",
+                               f"Unknown threshold or value in {cesta}: {k} = {h!r} (integers: calculate, {', '.join(PRAHY_EN)})."))
     for v in d.get("vyjimky", []):
         if not v.get("duvod"):
             raise ValueError(L(f"Výjimka bez důvodu v {cesta}: {v} – každá výjimka musí mít „duvod“.",
@@ -266,7 +277,7 @@ def audituj(p: Projekt, a):
     nalezy = [n for n in vsechny if not je_vyjimka(n, vyjimky)]
     potlacene = len(vsechny) - len(nalezy)
     poradi = {"chyba": 0, "varovani": 1, "info": 2}
-    nalezy.sort(key=lambda n: (poradi[n.uroven], n.kod, jazyk.cesky(n.objekt)))
+    nalezy.sort(key=lambda n: (poradi[n.uroven], n.priorita if n.oblast == "vykon" else 1, n.kod, jazyk.cesky(n.objekt)))
     out = Path(a.vystup)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -292,6 +303,7 @@ def audituj(p: Projekt, a):
             f"{len(p.role)} rolí (RLS/OLS)",
             f"- Model: {len(p.tabulky)} tables · {len(p.sloupce)} columns · {len(p.miry)} measures · {len(p.vztahy)} relationships · "
             f"{len(p.role)} roles (RLS/OLS)"),
+          *([f"- Storage mode: {vykon.rezimy(p)}"] if vykon.rezimy(p) else []),
           L(f"- Nálezy: {pocty['chyba']} chyb · {pocty['varovani']} varování · {pocty['info']} info"
             + (f" · {potlacene} potlačeno výjimkou" if potlacene else ""),
             f"- Findings: {pocty['chyba']} errors · {pocty['varovani']} warnings · {pocty['info']} info"
@@ -319,13 +331,20 @@ def audituj(p: Projekt, a):
           "", L("AI (Copilot, agenti nad modelem) čte názvy a popisy tabulek, sloupců a měr. Čím víc popisů a méně technického šumu,",
                 "AI (Copilot, agents over the model) reads the names and descriptions of tables, columns and measures. The more"),
           L("tím přesnější odpovědi.", "descriptions and the less technical noise, the more accurate the answers."), ""]
-    for oblast in ("model", "report", "ai", "rls", "dax"):
+    for oblast in ("model", "report", "ai", "rls", "dax", "vykon"):
         nazev = OBLAST[oblast]
         if oblast == "rls" and not p.role:
             md += [f"## {nazev}", "", L("Model nemá žádné role – RLS se nekontroluje.", "The model has no roles – RLS is not checked."), ""]
             continue
-        sk_n = [n for n in nalezy if n.oblast == oblast]
+        mimo = sum(1 for n in nalezy if n.oblast == oblast and n.mimo_vizual)
+        sk_n = [n for n in nalezy if n.oblast == oblast and not n.mimo_vizual]
         md += [f"## {nazev} ({len(sk_n)})", ""]
+        if oblast == "vykon":
+            md += [L("Statická kontrola hledá místa, kde se násobí buňky vizuálu × iterované řádky × cena výrazu. Časy nezná – než něco přepíšeš, změř to.",
+                     "A static check for places where visual cells × iterated rows × expression cost multiply. It doesn't know the timings – measure before you rewrite."), ""]
+        if mimo:
+            md += [L(f"Nálezy u měr, které žádný vizuál tohoto reportu nepoužívá: {mimo} (viz CSV).",
+                     f"Findings on measures that no visual of this report uses: {mimo} (see the CSV)."), ""]
         if not sk_n:
             md += [L("Bez nálezů.", "No findings."), ""]
             continue
@@ -341,6 +360,10 @@ def audituj(p: Projekt, a):
     if navrhy:
         md += [L(f"Navržené přepisy měr (před / po): `dax_{p.nazev}.md`", f"Proposed measure rewrites (before / after): `dax_{p.nazev}.md`"), ""]
         (out / f"dax_{p.nazev}.md").write_text("\n".join(dax_md(p, navrhy)), encoding="utf-8")
+    dotazy = vykon.dotazy_dax(p, navrhy)
+    if dotazy:
+        md += [L(f"Dotazy nad daty k ručnímu spuštění v DAX Studiu: `runtime_checks_{p.nazev}.dax`", f"Data queries to run yourself in DAX Studio: `runtime_checks_{p.nazev}.dax`"), ""]
+        (out / f"runtime_checks_{p.nazev}.dax").write_text(dotazy, encoding="utf-8")
     (out / f"audit_{p.nazev}.md").write_text("\n".join(md), encoding="utf-8")
     if getattr(a, "html", False):
         from html_report import html_report

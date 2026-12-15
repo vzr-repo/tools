@@ -205,6 +205,63 @@ def je_porovnani(text: str) -> bool:
     return any(o in ("=", "<>", "<", ">", "<=", ">=", "IN") for o in operatory_nahore(text))
 
 
+@dataclass
+class Promenna:
+    nazev: str
+    deklarace: int                  # index slova VAR
+    zacatek: int                    # rozsah výrazu v původním textu
+    konec: int
+
+
+def promenne(dax: str) -> list[Promenna]:
+    """Všechny VAR v pořadí deklarace (i vnořené; stejný název smí být v různých blocích)."""
+    m, out = maska(dax), []
+    for r in re.finditer(r"\bVAR\s+(\w+)\s*=", m, re.I):
+        h, k = 0, r.end()
+        while k < len(m):
+            if m[k] in "({":
+                h += 1
+            elif m[k] in ")}":
+                h -= 1
+                if h < 0:
+                    break
+            elif h == 0 and m[k] in "VvRr" and not (m[k - 1].isalnum() or m[k - 1] in "_[]'\"") \
+                    and re.match(r"(VAR|RETURN)\b", m[k:k + 7], re.I):
+                break
+            k += 1
+        a, b = r.end(), k
+        out.append(Promenna(r.group(1), r.start(), a + len(dax[a:b]) - len(dax[a:b].lstrip()), a + len(dax[a:b].rstrip())))
+    return out
+
+
+def vysledek(dax: str) -> str:
+    """Část za posledním RETURN na nejvyšší úrovni (bez proměnných celý výraz)."""
+    m, h, od = maska(dax), 0, 0
+    for r in re.finditer(r"[({)}]|\bRETURN\b", m, re.I):
+        if r.group() in "({":
+            h += 1
+        elif r.group() in ")}":
+            h -= 1
+        elif h == 0:
+            od = r.end()
+    return dax[od:].strip()
+
+
+def bez_mezer(dax: str) -> str:
+    """Klíč pro porovnání výrazů: bez komentářů a mezer (v řetězcích a názvech zůstávají), velikost písmen nerozhoduje."""
+    return "".join(c for c, x in zip(dax, maska(dax)) if not x.isspace()).casefold()
+
+
+def na_radek(dax: str, delka: int = 90) -> str:
+    t = " ".join("".join(" " if x.isspace() else c for c, x in zip(dax, maska(dax))).split())
+    return t if len(t) <= delka else t[:delka - 1].rstrip() + "…"
+
+
+def pocet_prvku(dax: str) -> int:
+    """Přibližný počet prvků výrazu (odkaz, funkce, číslo, operátor) – délka nezávislá na názvech a formátování."""
+    return len(re.findall(r"(?:'_*'|[^\W\d][\w.]*)?\[_*\]|'_*'|\"_*\"|\w[\w.]*|&&|\|\||<>|<=|>=|[^\w\s]", maska(dax)))
+
+
 # ------------------------------------------------------------------ přepisy
 @dataclass
 class Navrh:
@@ -260,6 +317,11 @@ def navrhy(dax: str, kontext: dict) -> list[Navrh]:
                                        f"FILTER over the whole table {t} as a CALCULATE filter – a column predicate is enough "
                                        "(KEEPFILTERS keeps existing filters like FILTER does)."),
                                      _nahrad(dax, a, b, f"KEEPFILTERS ( {cond.strip()} )")))
+                elif t and t in kontext.get("fakta", set()):
+                    out.append(Navrh("D01", False, L(f"FILTER prochází celou faktovou tabulku {t} jako filtr CALCULATE a podmínka používá míru "
+                                       "nebo další tabulky – mechanicky přepsat nejde.",
+                                       f"FILTER iterates the whole fact table {t} as a CALCULATE filter and the condition uses a measure "
+                                       "or other tables – no mechanical rewrite."), ""))
                 elif vse and vse.nazev == "ALL" and len(vse.argumenty) == 1 and sloupec_odkaz(vse.argumenty[0]):
                     sl = sloupec_odkaz(vse.argumenty[0])
                     s, h = odkazy(cond)
@@ -278,6 +340,16 @@ def navrhy(dax: str, kontext: dict) -> list[Navrh]:
                                        f"COUNTROWS ( FILTER ( {zdroj}, … ) ) iterates the whole table – CALCULATE with a filter is faster."),
                                      _nahrad(dax, v.zacatek, v.konec,
                                              f"CALCULATE ( COUNTROWS ( {zdroj} ), KEEPFILTERS ( {f.argumenty[1].strip()} ) )")))
+        # D15 SUMMARIZE s vlastním výpočtem -> ADDCOLUMNS ( SUMMARIZE ( … ), "název", CALCULATE ( výraz ) )
+        if v.nazev == "SUMMARIZE" and len(v.argumenty) >= 3:
+            k = next((i for i, x in enumerate(v.argumenty) if i and x.startswith('"')), None)
+            if k:
+                skupiny, vypocty = v.argumenty[:k], v.argumenty[k:]
+                novy = ""
+                if k > 1 and len(vypocty) % 2 == 0 and not volani(dax[v.zacatek:v.konec], {"ROLLUP", "ROLLUPGROUP", "ISSUBTOTAL"}):
+                    pary = ", ".join(f"{n}, {x if holy_odkaz(x) in miry else f'CALCULATE ( {x} )'}" for n, x in zip(vypocty[::2], vypocty[1::2]))
+                    novy = _nahrad(dax, v.zacatek, v.konec, f"ADDCOLUMNS ( SUMMARIZE ( {', '.join(skupiny)} ), {pary} )")
+                out.append(Navrh("D15", False, L("SUMMARIZE počítá vlastní sloupec.", "SUMMARIZE calculates an extension column."), novy))
         # D02 IFERROR ( a / b [, alt] )
         if v.nazev == "IFERROR" and len(v.argumenty) in (1, 2):
             d = rozdel_operator(v.argumenty[0], "/")

@@ -24,6 +24,14 @@
       "Budget"
     ]
   ],
+  "_prahy": "prahy kontrol rychlosti (P…, R06, R15); uvedené hodnoty jsou výchozí, stačí napsat jen ty, které měníš",
+  "prahy": {
+    "calculate": 4,
+    "opakovani": 3,
+    "hloubka": 7,
+    "vizualy": 15,
+    "objekty": 40
+  },
   "_vyjimky": "potlačené nálezy; {\"id\": …} z CSV, nebo {\"kod\": …, \"objekt\": vzor se * a ?}; duvod je povinný",
   "vyjimky": [
     {

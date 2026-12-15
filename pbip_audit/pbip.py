@@ -66,6 +66,8 @@ class Tabulka:
     vypoctova_skupina: bool = False
     soubor: Path | None = None
     kategorie: str = ""         # dataCategory (Time = označená tabulka kalendáře)
+    druh: str = ""              # typ partition: m / calculated / entity / query / calculationGroup …
+    rezim: str = ""             # storage mode: import / directQuery / dual / directLake ("" = výchozí režim modelu)
 
 
 @dataclass
@@ -223,12 +225,19 @@ def _bez_backticku(vyraz: str) -> str:
     return "\n".join(r for r in vyraz.splitlines() if r.strip() != "```").strip()
 
 
+def _rezim(rezimy) -> str:
+    """Storage mode tabulky z režimů jejích partitions (hybridní tabulka = aspoň jedna DirectQuery)."""
+    rezimy = {r for r in rezimy if r and r != "default"}
+    return next((r for r in ("directQuery", "dual", "directLake") if r in rezimy), min(rezimy, default=""))
+
+
 # ---------------------------------------------------------------- model: TMDL
 def nacti_tmdl_tabulku(soubor: Path):
     """Parser TMDL tabulky: tabulka, sloupce, míry, partition. /// = popis objektu na dalším řádku.
     Bloky, které nečte (hierarchy, calculationItem, variation, annotation …), přeskakuje podle odsazení."""
     radky = soubor.read_text(encoding="utf-8-sig").splitlines()
     tab, sloupce, miry, popis, i = None, [], [], [], 0
+    rezimy = []
     while i < len(radky):
         r, s = radky[i], radky[i].strip()
         o = _odsazeni(r)
@@ -260,7 +269,8 @@ def nacti_tmdl_tabulku(soubor: Path):
             popis, i = [], j
             continue
         elif o == 1 and tab and s.startswith("partition "):
-            _, vyraz = _rozdel_deklaraci(s[10:])
+            _, druh = _rozdel_deklaraci(s[10:])
+            tab.druh = tab.druh or druh
             j, m = i + 1, []
             while j < len(radky) and (not radky[j].strip() or _odsazeni(radky[j]) >= 2):
                 rr = radky[j].strip()
@@ -268,6 +278,8 @@ def nacti_tmdl_tabulku(soubor: Path):
                     m.append(rr)
                 elif rr.startswith("source") and "=" in rr:
                     m.append(rr.split("=", 1)[1].strip())
+                elif rr.startswith("mode:"):
+                    rezimy.append(rr.split(":", 1)[1].strip())
                 j += 1
             tab.m_vyraz = _bez_backticku("\n".join(x for x in m if x))
             popis, i = [], j
@@ -281,7 +293,33 @@ def nacti_tmdl_tabulku(soubor: Path):
         elif s:
             popis = []
         i += 1
+    if tab:
+        tab.rezim = _rezim(rezimy)
     return tab, sloupce, miry
+
+
+def nacti_tmdl_dotazy(soubor: Path) -> dict[str, str]:
+    """expressions.tmdl: sdílené dotazy Power Query, parametry a funkce -> {název: M}."""
+    dotazy, akt = {}, None
+    if not soubor.exists():
+        return dotazy
+    for r in soubor.read_text(encoding="utf-8-sig").splitlines():
+        s = r.strip()
+        if _odsazeni(r) == 0 and s.startswith("expression "):
+            akt, vyraz = _rozdel_deklaraci(s[11:])
+            dotazy[akt] = vyraz
+        elif akt and s and _odsazeni(r) == 0:
+            akt = None
+        elif akt and _odsazeni(r) >= 2:
+            dotazy[akt] += "\n" + s
+        elif akt and s:                                                         # vlastnosti (lineageTag, annotation …)
+            akt = None
+    return {k: _bez_backticku(v.removeprefix("```")) for k, v in dotazy.items()}
+
+
+def _pocet_mer_tmdl(soubor: Path) -> int:
+    """Kolik deklarací `measure` je v souboru – pojistka, že parser žádnou míru nevynechal."""
+    return len(re.findall(r"(?m)^(?:\t| {2,4})measure\s+\S", soubor.read_text(encoding="utf-8-sig")))
 
 
 def nacti_tmdl_vztahy(soubor: Path) -> list[Vztah]:
@@ -354,11 +392,13 @@ def nacti_tmdl_roli(soubor: Path) -> Role | None:
 # ---------------------------------------------------------------- model: TMSL (model.bim)
 def nacti_bim(soubor: Path):
     m = _json(soubor).get("model", {})
+    vychozi = m.get("defaultMode", "")
     tabulky, sloupce, miry = [], [], []
     for t in m.get("tables", []):
         src = next((_text(p.get("source", {}).get("expression")) for p in t.get("partitions", []) if p.get("source", {}).get("expression")), "")
         tabulky.append(Tabulka(t["name"], _text(t.get("description")), bool(t.get("isHidden")), src, "calculationGroup" in t, soubor,
-                               t.get("dataCategory", "")))
+                               t.get("dataCategory", ""), next((str(p.get("source", {}).get("type", "")) for p in t.get("partitions", [])), ""),
+                               _rezim(p.get("mode") or vychozi for p in t.get("partitions", []))))
         for c in t.get("columns", []):
             if c.get("type") == "rowNumber":
                 continue
@@ -381,7 +421,8 @@ def nacti_bim(soubor: Path):
                 ro.ols_tabulky.add(tp["name"])
             ro.ols_sloupce |= {(tp["name"], c["name"]) for c in tp.get("columnPermissions", []) if c.get("metadataPermission") == "none"}
         role.append(ro)
-    return tabulky, sloupce, miry, vztahy, role
+    dotazy = {x["name"]: _text(x.get("expression")) for x in m.get("expressions", []) if x.get("kind", "m") == "m"}
+    return tabulky, sloupce, miry, vztahy, role, dotazy
 
 
 # ---------------------------------------------------------------- report: PBIR-Legacy (report.json)
@@ -430,6 +471,8 @@ def nacti_legacy_report(soubor: Path):
                       "objects": sv.get("objects", {}), "visualContainerObjects": sv.get("vcObjects", {})}
             data = {"name": c.get("name", ""), "visual": visual, "filters": filtry,
                     "position": {k: vc.get(k, 0) for k in ("x", "y", "z", "width", "height")}}
+            if sv.get("showAllRoles"):
+                visual["showAllRoles"] = sv["showAllRoles"]                     # „zobrazit položky bez dat“
             if "singleVisualGroup" in c:
                 data["visualGroup"] = c["singleVisualGroup"]
             if sv.get("display", {}).get("mode") == "hidden" or c.get("isHidden"):
@@ -482,8 +525,8 @@ class Projekt:
     def _najdi_model(self) -> tuple[Path | None, str]:
         pbir = self.report_dir / "definition.pbir"
         if pbir.exists():
-            ref = _json(pbir).get("datasetReference", {})
-            if ref.get("byPath", {}).get("path"):
+            ref = _json(pbir).get("datasetReference") or {}
+            if (ref.get("byPath") or {}).get("path"):
                 return (self.report_dir / ref["byPath"]["path"]).resolve(), ""
             if ref.get("byConnection"):
                 return None, str(ref["byConnection"].get("connectionString", "model v Power BI Service"))[:120]
@@ -524,6 +567,8 @@ class Projekt:
     # --- model
     def _nacti_model(self):
         self.tabulky, self.sloupce, self.miry, self.vztahy, self.role = [], [], [], [], []
+        self.dotazy: dict[str, str] = {}                                        # sdílené dotazy Power Query (expressions)
+        self.mer_v_souborech: int | None = None                                 # počet deklarací měr v TMDL (kontrola úplnosti)
         if self.model_dir is None:
             self.format_modelu = L(f"tenký report – model není v projektu ({self.model_pripojeni})",
                                    f"thin report – the model is not in the project ({self.model_pripojeni})") if self.model_pripojeni \
@@ -537,10 +582,12 @@ class Projekt:
                 if t:
                     self.tabulky.append(t); self.sloupce += s; self.miry += m
             self.vztahy = nacti_tmdl_vztahy(self.model_dir / "definition" / "relationships.tmdl")
+            self.dotazy = nacti_tmdl_dotazy(self.model_dir / "definition" / "expressions.tmdl")
+            self.mer_v_souborech = sum(_pocet_mer_tmdl(f) for f in tabulky.glob("*.tmdl"))
             self.role = [r for r in (nacti_tmdl_roli(f) for f in sorted((self.model_dir / "definition" / "roles").glob("*.tmdl"))) if r]
         elif (self.model_dir / "model.bim").exists():
             self.format_modelu = "TMSL (model.bim)"
-            self.tabulky, self.sloupce, self.miry, self.vztahy, self.role = nacti_bim(self.model_dir / "model.bim")
+            self.tabulky, self.sloupce, self.miry, self.vztahy, self.role, self.dotazy = nacti_bim(self.model_dir / "model.bim")
         else:
             self.format_modelu = L("model bez definice (TMDL ani model.bim)", "model without a definition (neither TMDL nor model.bim)")
 

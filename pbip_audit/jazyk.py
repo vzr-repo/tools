@@ -84,7 +84,8 @@ def tvar(n: int, jedna: str, dve: str, pet: str, en1: str, en_vic: str) -> str:
 UROVEN = LDict({"chyba": ("chyba", "error"), "varovani": ("varování", "warning"), "info": ("info", "info")})
 UROVEN_MN = LDict({"chyba": ("Chyby", "Errors"), "varovani": ("Varování", "Warnings"), "info": ("Info", "Info")})
 OBLAST = LDict({"model": ("Model", "Model"), "report": ("Report", "Report"), "ai": ("Připravenost pro AI", "AI readiness"),
-                "rls": ("Zabezpečení (RLS / OLS)", "Security (RLS / OLS)"), "dax": ("Kvalita DAX", "DAX quality")})
+                "rls": ("Zabezpečení (RLS / OLS)", "Security (RLS / OLS)"), "dax": ("Kvalita DAX", "DAX quality"),
+                "vykon": ("Rychlost", "Performance")})
 SKORE = LDict({"popisy měr": ("popisy měr", "measure descriptions"),
                "popisy viditelných sloupců": ("popisy viditelných sloupců", "visible column descriptions"),
                "popisy tabulek": ("popisy tabulek", "table descriptions"),

@@ -40,14 +40,15 @@ Testy: `python -m pytest pbip_audit/tests`.
 
 | Skript | Co dělá | Výstup |
 |---|---|---|
-| `audit.py <projekt> [--vse] [--html]` | 58 kontrol modelu, reportu, kvality DAX, připravenosti pro AI a zabezpečení (RLS/OLS) + skóre AI 0–100; návrhy přepisu měr; grafický HTML report; volitelně nastavení klienta, baseline a exit kódy pro CI | `audit_<nazev>.md`, `.csv`, `.html`, `dax_<nazev>.md` |
+| `audit.py <projekt> [--vse] [--html]` | 79 kontrol modelu, reportu, kvality DAX, rychlosti, připravenosti pro AI a zabezpečení (RLS/OLS) + skóre AI 0–100; návrhy přepisu měr; grafický HTML report; volitelně nastavení klienta, baseline a exit kódy pro CI | `audit_<nazev>.md`, `.csv`, `.html`, `dax_<nazev>.md`, `runtime_checks_<nazev>.dax` |
 | `ai_dokumentace.py <projekt>` | celý model (tabulky, sloupce, míry s DAX, Power Query, vztahy, role) a stránky s poli v jednom Markdownu | `model_<nazev>.md` |
 | `porovnej.py <před> <po>` | porovnání dvou stavů: skóre AI po složkách, nálezy podle kontrol, vyřešené / nové chyby a varování | `porovnani_<a>_<b>.md` |
 | `oprav.py <projekt> --sablona n.csv` → `oprav.py <projekt> n.csv [--zapsat]` | návrh oprav z nálezů → doplnit hodnoty (ručně / AI) → náhled → zápis do TMDL: popisy, skrytí, složky měr, formáty, výrazy měr (DAX) | úprava `*.tmdl` |
 | `menu_stranek.py <projekt>` | vysouvací menu „☰ Stránky“ na všech stránkách (záložky bez změny filtrů) | úprava projektu |
 | `pbip.py` | knihovna: `Projekt(cesta)` → stránky, vizuály, záložky, tabulky, sloupce, míry, vztahy | – |
 | `kontroly.py` | jednotlivé kontroly (nová kontrola = nová funkce s `@kontrola`) | – |
-| `dax.py` | statický rozbor DAX (volání funkcí, argumenty) a mechanické přepisy pro kontroly D01–D13 | – |
+| `dax.py` | statický rozbor DAX (volání funkcí, argumenty) a mechanické přepisy pro kontroly D… | – |
+| `vykon.py` | optimalizační kontroly (P…, D14, D16, M25–M27, R15) a generátor `runtime_checks_<nazev>.dax` | – |
 | `html_report.py` | grafický HTML report (volá ho `audit.py --html`) | – |
 
 Příkazy níže spouštěj ze složky **nad** `pbip_audit` (kořen repa / rozbaleného zipu). Když už jsi uvnitř složky
@@ -113,7 +114,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | R03 | report | skryté stránky |
 | R04 | report | vizuál přesahuje plátno |
 | R05 | report | překrývající se datové vizuály |
-| R06 | report | moc vizuálů na stránce / moc polí ve vizuálu (výkon) |
+| R06 | report | moc datových vizuálů na stránce (16–20 info, víc než 20 varování) / moc polí ve vizuálu |
 | R08 | report | slicery s uloženým výchozím výběrem |
 | R09 | report | záložky, které mění filtry |
 | R10 | AI | vizuály bez alternativního textu |
@@ -142,8 +143,12 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | M22 | model | cyklická závislost měr ([A] → [B] → [A]) |
 | M23 | AI | nejednotné termíny podle glosáře klienta („CC“ místo „Nákladové středisko“) – jen s `--nastaveni` |
 | M24 | model | neúplná rodina měr (je „Tržby Skutečnost“, chybí „Tržby Plán“) – jen s `--nastaveni` |
+| R15 | report | víc než 40 objektů na stránce včetně tlačítek, textů a tvarů (info) |
+| M25 | model | dotazy Power Query na sebe odkazují v kruhu (chyba) |
+| M26 | model | Power Query odkazuje na počítanou tabulku nebo entitu, kterou nevidí (chyba) |
+| M27 | model | `Table.Distinct` podle klíče až po `Table.Combine` / `Table.Sort` bez `Table.Buffer` – není zaručeno, který řádek zůstane |
 
-| D01 | DAX | FILTER přes celou tabulku jako filtr CALCULATE → podmínka na sloupci (s KEEPFILTERS) |
+| D01 | DAX | FILTER přes celou tabulku jako filtr CALCULATE → podmínka na sloupci (s KEEPFILTERS); u faktu i když podmínka používá míru (bez návrhu) |
 | D02 | DAX | dělení `/`, `IF ( b = 0 … )` nebo `IFERROR ( a / b … )` → DIVIDE |
 | D03 | DAX | `SUMX ( T, T[c] )` (i AVERAGEX, MINX, MAXX, COUNTX) → SUM / AVERAGE / … |
 | D04 | DAX | `COUNTROWS ( FILTER ( T, … ) )` → `CALCULATE ( COUNTROWS ( T ), … )` |
@@ -156,13 +161,30 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | D11 | DAX | časová funkce (TOTALYTD, SAMEPERIODLASTYEAR …) nad datem z faktové tabulky → sloupec kalendáře |
 | D12 | DAX | složitá míra (hloubka vnoření ≥ 7, 4+ CALCULATE, nebo > 500 znaků bez VAR) |
 | D13 | DAX | sloupec bez tabulky (`[Kč]`) / míra s tabulkou (`Prodej[Tržby]`) |
+| D14 | DAX | iterátor, jehož celý výraz je proměnná spočítaná mimo něj: SUMX vrací hodnotu × počet řádků (chyba), MAXX apod. nic nedělá (varování) |
+| D15 | DAX | `SUMMARIZE` s vlastním výpočtem → `ADDCOLUMNS ( SUMMARIZE ( … ), … )` |
+| D16 | DAX | stejný natvrdo zapsaný seznam hodnot ve 2+ mírách → příznak v dimenzi |
+| P01 | rychlost | iterátor, uvnitř kterého `CALCULATETABLE` filtr z iterace ruší a výsledek se prochází znovu |
+| P02 | rychlost | v iterátoru je míra, která i se závislostmi obsahuje 4+ CALCULATE |
+| P03 | rychlost | vnořené iterátory, vnitřní volá míru nebo CALCULATE |
+| P04 | rychlost | drahá proměnná, kterou potřebuje jen některá větev IF / SWITCH (na kartách info) |
+| P05 | rychlost | stejná sada filtrů ve 3+ CALCULATE jedné míry (info) |
+| P06 | rychlost | stejná delší proměnná ve 3+ mírách (info) |
+| P07 | rychlost | míra nikdy není prázdná: `+ 0`, `COALESCE ( x, 0 )` (na kartách info) |
+| P08 | rychlost | řetěz závislostí delší než 7 měr (info) |
+| P09 | rychlost | `RANKX` nad množinou se zrušeným filtrem (ALL, REMOVEFILTERS, ALLSELECTED) |
+| P10 | rychlost | netriviální dotaz Power Query, na kterém závisí 3+ další (info) |
+| P11 | rychlost | **vizuál, který i nepřímo počítá míru s D14, P01–P03 nebo P09 – tady začni** |
+| P12 | rychlost | tabulka / matice se sloupci z více tabulek a drahou mírou |
+| P13 | rychlost | zapnuté „Zobrazit položky bez dat“ |
+| P14 | rychlost | aktivní filtr vizuálu přes míru |
 
 M05 u měr neříká „smaž“: audit vidí jen tento report, ne další reporty, Excel ani dotazy přes XMLA nad stejným modelem.
 Před smazáním ověř Lineage / Impact analysis v Service.
 
 ### Kvalita DAX a návrhy přepisu
 
-Kontroly D01–D13 čtou DAX staticky (bez Desktopu a bez dat) a u vzorů, které jdou přepsat mechanicky, rovnou navrhnou
+Kontroly D01–D16 čtou DAX staticky (bez Desktopu a bez dat) a u vzorů, které jdou přepsat mechanicky, rovnou navrhnou
 nový výraz celé míry. Návrhy jsou v `dax_<nazev>.md` (před / po) a v HTML reportu:
 
 - **přesná úprava** dává stejný výsledek (D03, D05, D06, D07, D13, D01 s `ALL ( sloupec )`, D02 – u dělení nulou vrátí
@@ -174,12 +196,29 @@ Rozbor nezná data ani kontext vizuálu: neřekne, jestli míra počítá „spr
 u složitých měr (D12) nedělá. Na to je AI nad `model_<nazev>.md` – vysvětlí, co míra dělá, a navrhne přepis s
 vysvětlením; výsledek pak zapiš přes `oprav.py` (akce `dax`).
 
+### Rychlost (P01–P14)
+
+O rychlosti často nerozhoduje velikost faktu, ale **kolikrát se výraz vyhodnotí**: počet buněk vizuálu × počet iterovaných
+řádků × cena vnitřního výrazu. Kontroly P hledají místa, kde se tyhle tři věci násobí. Začni u P11 – to jsou vizuály, na
+které uživatelé opravdu čekají. Pravidla:
+
+- **Je to statický odhad, ne měření.** Nález je kandidát; před přepisem ho změř (DAX Studio, Server Timings, *Clear cache
+  then run*, aspoň 3×, medián).
+- Správnost je oddělená od rychlosti: D14 a M25–M27 mění nebo rozbíjejí výsledek, proto jsou v oblastech DAX a Model.
+- Míra, kterou žádný vizuál nepoužívá, je jen info a v MD / HTML se pouze spočítá (celý seznam je v CSV).
+- V úvodu auditu je přehled storage mode; DirectQuery posouvá P02 dopředu.
+- Prahy (4 CALCULATE, 3 opakování, 7 měr, 15 vizuálů, 40 objektů) jdou změnit v `--nastaveni` klíčem `prahy`.
+
+**`runtime_checks_<nazev>.dax`** – dotazy, které audit jen vygeneruje a ty si je spustíš v DAX Studiu: Q01 využití dimenze
+a osiřelé klíče pro každý aktivní vztah N:1, Q02 víc hodnot na entitu a období (u měr se SELECTEDVALUE nad faktem), Q03
+shoda staré a navržené míry u přepisů k ověření (členěná podle vizuálu, který míru používá).
+
 ### HTML report (`--html`)
 
 `audit_<nazev>.html` je jeden soubor bez externích zdrojů (otevřeš v prohlížeči, pošleš e-mailem, vytiskneš do PDF):
 metriky stavu, skóre AI po složkách, nálezy podle oblasti a závažnosti (filtry a hledání), doporučení u každé
 skupiny, DAX před / po a **Jak pokračovat** – pořadí kroků odvozené pravidly z nálezů (chyby → varování v modelu →
-RLS → DAX → nejslabší složky skóre AI → report → nový audit s `--baseline`). Světlý i tmavý režim podle systému.
+RLS → DAX → rychlost → nejslabší složky skóre AI → report → nový audit s `--baseline`). Světlý i tmavý režim podle systému.
 
 Jediné, co Python smysluplně nenapíše, je **slovní shrnutí pro klienta** (co čísla znamenají pro jeho reporting).
 Bez něj je v HTML hotový prompt pro AI; text od AI (nebo vlastní, Markdown) přidáš `--shrnuti shrnuti.md`.
@@ -191,6 +230,7 @@ Bez něj je v HTML hotový prompt pro AI; text od AI (nebo vlastní, Markdown) p
 - `terminy` – preferovaný název → varianty (M23). Shoda po celých slovech včetně camelCase, takže „CC“ najde
   „TotalCC“ i „CC Náklady“, ale ne „Account“.
 - `rodiny` – přípony / předpony měr, které mají existovat společně, např. `["Skutečnost", "Plán"]` (M24).
+- `prahy` – prahy kontrol rychlosti: `calculate`, `opakovani`, `hloubka`, `vizualy`, `objekty`.
 - `vyjimky` – potlačené nálezy: `{"id": "…"}` (id je poslední sloupec CSV) nebo `{"kod": "M21", "objekt": "*Currency*"}`
   (vzor se `*` a `?`). **Důvod je povinný** – výjimka bez `duvod` audit zastaví. V souhrnu je vidět počet potlačených.
 
@@ -217,7 +257,8 @@ kalendář 5 %. Copilot i AI agenti nad modelem čtou právě názvy, popisy a s
 ## Doporučený postup auditu cizího reportu
 
 1. Ulož report jako PBIP (PBIR + TMDL) do samostatné složky a dej ji do gitu – každá úprava jde vrátit.
-2. `audit.py --html` → projdi nejdřív chyby (M10, M11, M20, M22, R11, S01, S05, D08, D10), pak varování (u RLS hlavně S02).
+2. `audit.py --html` → projdi nejdřív chyby (M10, M11, M20, M22, M25, M26, R11, S01, S05, D08, D10, D14), pak varování (u RLS hlavně S02,
+   u rychlosti P11).
    Má-li klient vlastní terminologii, připrav `klient.json` (glosář, rodiny měr) a spouštěj s `--nastaveni`.
 3. `oprav.py --sablona` + `ai_dokumentace.py` → dej AI dokumentaci i šablonu a nech ji doplnit popisy, složky a formáty;
    přesné přepisy DAX jsou předvyplněné, úpravy k ověření porovnej v Desktopu; zkontroluj, pak `oprav.py … --zapsat`.
