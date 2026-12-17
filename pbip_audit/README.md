@@ -105,7 +105,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | M03 | AI | tabulky bez popisu |
 | M04 | model | číselné míry bez formátu |
 | M05 | AI / model | nepoužitá pole (žádný vizuál, míra, vztah ani řazení) – kandidáti ke skrytí |
-| M06 | AI | viditelné technické sloupce (klíče, kódy, pořadí) |
+| M06 | AI | viditelné technické sloupce (klíče, kódy, pořadí) – podle celých slov názvu, `RokOd` klíč není |
 | M07 | model | automatické datum a čas (LocalDateTable) |
 | M08 | model | obousměrné a neaktivní vztahy |
 | M09 | AI | technické názvy (podtržítka, camelCase) |
@@ -126,12 +126,12 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | M12 | AI | žádná tabulka není označená jako kalendář (dataCategory Time) |
 | M13 | AI | generické a verzované názvy (Measure 23, Col1, _FINAL, v2, _old …) u měr, sloupců a tabulek |
 | M14 | AI | tabulka s 8+ měrami, většina mimo složky (display folder) |
-| M15 | model | tabulka bez vztahu (osiřelá dimenze); DAX parametry (GENERATESERIES, DATATABLE) jen info |
-| M16 | model | procentní míry (%, perc, podíl …) bez formátu % – zobrazí 0,42 místo 42 % |
+| M15 | model | tabulka bez vztahu (osiřelá dimenze); DAX parametry (GENERATESERIES, DATATABLE) a tabulky, které čte míra nebo vlastní vizuál, jen info |
+| M16 | model | procentní míry (%, perc, podíl …) bez formátu % – zobrazí 0,42 místo 42 %; vynechá textové míry a hodnoty, které už jsou 0–100 |
 | M17 | model | duplicitní míry (stejný DAX bez ohledu na mezery) a míry, které jen obalují jinou míru |
 | M18 | model | vztahy mnoho:mnoho |
 | M19 | model | počítané sloupce na faktové tabulce |
-| R14 | report | slicer z tabulky bez aktivního vztahu (výběr nic nefiltruje); když tabulku čtou míry, jen info |
+| R14 | report | slicer z tabulky bez aktivního vztahu (výběr nic nefiltruje); když tabulku čtou míry, jen info; slicer k vizuálu ze stejné tabulky se nehlásí |
 | S01 | RLS | filtr role / OLS odkazuje na neexistující tabulku nebo sloupec |
 | S02 | RLS | **filtr role nedojde k tabulce s daty** – uživatel ji uvidí celou; u každé tabulky důvod (žádný vztah / proti směru / neaktivní vztah) |
 | S03 | RLS | vztah posílá bezpečnostní filtr oběma směry (securityFilteringBehavior) |

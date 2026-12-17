@@ -182,6 +182,7 @@ pre{background:var(--code);border-radius:8px;padding:10px 12px;overflow:auto;mar
 .ai-box{border:1px dashed var(--border);border-radius:10px;padding:14px 16px}
 table.t{border-collapse:collapse;width:100%;font-size:14px}table.t td,table.t th{padding:6px 8px;border-bottom:1px solid var(--grid);text-align:left}
 table.t td.num,table.t th.num{text-align:right}
+@media(max-width:760px){table.t:not(.vt){font-size:13px}table.t:not(.vt) td,table.t:not(.vt) th{padding:6px 3px}}
 .hidden{display:none!important}footer{margin-top:40px;font-size:13px;color:var(--text-muted)}
 """
 
@@ -190,7 +191,7 @@ JS = """
 function apply(){document.querySelectorAll('[data-u]').forEach(el=>{const ok=(!st.u.size||st.u.has(el.dataset.u))&&
 (!st.o.size||st.o.has(el.dataset.o))&&(!st.q||el.textContent.toLowerCase().includes(st.q));el.classList.toggle('hidden',!ok)});
 document.querySelectorAll('section[data-sev]').forEach(s=>{s.classList.toggle('hidden',!s.querySelector('[data-u]:not(.hidden)'))})}
-document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.k,v=b.dataset.v,set=st[k];
+document.querySelectorAll('.chip[data-k]').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.k,v=b.dataset.v,set=st[k];
 if(set.has(v)){set.delete(v);b.setAttribute('aria-pressed','false')}else{set.add(v);b.setAttribute('aria-pressed','true')}apply()}));
 const q=document.getElementById('q');if(q)q.addEventListener('input',()=>{st.q=q.value.trim().toLowerCase();apply()});
 document.querySelectorAll('[data-open]').forEach(a=>a.addEventListener('click',()=>{const d=document.getElementById(a.dataset.open);if(d)d.open=true}));})();

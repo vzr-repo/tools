@@ -969,7 +969,70 @@ def test_vlocka_neni_fakt_a_cas_aktualizace():
     def vztah(z, do):
         return N(tabulka_z=z, tabulka_do=do, kardinalita_z="many", kardinalita_do="one")
     tab = [N(nazev=n, skryta=False, m_vyraz="let", vypoctova_skupina=False) for n in ("Last_Refresh", "Osiřelá")]
-    p = N(vztahy=[vztah("Fakt", "Dim"), vztah("Dim", "Skupina")], tabulky=tab, sloupce=[
+    p = N(vztahy=[vztah("Fakt", "Dim"), vztah("Dim", "Skupina")], tabulky=tab, miry=[], miry_reportu=[], vizualy=[], sloupce=[
         N(tabulka=t, nazev="x", plny=f"{t}[x]", vypocet="1") for t in ("Fakt", "Dim", "Last_Refresh", "Osiřelá")])
     assert {n.objekt for n in pocitane_sloupce(p)} == {"Fakt[x]"}
     assert {(n.objekt, n.uroven) for n in tabulky_bez_vztahu(p)} == {("Last_Refresh", "info"), ("Osiřelá", "varovani")}
+
+
+@pytest.mark.parametrize("nazev,ano", [("RokOd", False), ("Paid", False), ("PAID", False), ("valid", False), ("PoradiNaListine", False), ("Product", False),
+    ("ProductKey", True), ("customerid", True), ("CUSTOMERID", True), ("ORG_ID", True), ("KodObce", True), ("ProgramKod", True), ("Poradi", True),
+    ("StavPoradi", True), ("Age Group Sort", True), ("Id", True), ("_pom", True)])
+def test_technicky_nazev(nazev, ano):
+    from kontroly import je_technicky
+    assert je_technicky(nazev) is ano
+
+
+def _model(miry, sloupce=()):
+    from types import SimpleNamespace as N
+    from pbip import Mira
+    return N(miry=[Mira("T", n, d, format=f) for n, d, f in miry], miry_reportu=[], vizualy=[], sloupce=[N(tabulka="T", nazev=n, typ=t) for n, t in sloupce])
+
+
+def test_textove_miry():
+    from kontroly import miry_bez_formatu, procentni_miry, vraci_text
+    p = _model([("Důvod", 'VAR a = 1 RETURN IF ( a = 1, "bez dat" )', ""), ("Obal", "[Důvod]", ""), ("Nej", "CALCULATE ( MAX ( T[Název] ) )", ""),
+                ("Podíl poznámka", 'IF ( ISBLANK ( [Cena] ), "nic", "víc než 100 %" )', ""), ("Cena", "SUM ( T[Kč] )", ""),
+                ("Stav", 'SWITCH ( TRUE (), [Cena] > 1, "a", "b" )', ""), ("Je A", 'IF ( [Stav] = "a", 1, 0 )', ""), ("Kruh", "[Kruh]", "")],
+               [("Název", "string"), ("Kč", "double")])
+    assert {m.nazev for m in p.miry if vraci_text(p, m.dax)} == {"Důvod", "Obal", "Nej", "Podíl poznámka", "Stav"}
+    assert {n.objekt for n in miry_bez_formatu(p)} == {"T[Cena]", "T[Je A]", "T[Kruh]"}
+    assert procentni_miry(p) == []
+
+
+def test_procenta_uz_vynasobena():
+    from kontroly import procentni_miry
+    p = _model([("Podíl A", "MAX ( T[x] )", "#,0.0"), ("Podíl B", "MAX ( T[x] )", "#,0.0"), ("Podíl C", "MAX ( T[x] )", "0.0"),
+                ("Karta", 'VAR v = [Podíl A] RETURN FORMAT ( v, "#,0.0" ) & " %"', ""), ("Karta C", 'FORMAT ( [Podíl C], "0.0 %" ) & " %"', "")])
+    assert {n.objekt for n in procentni_miry(p)} == {"T[Podíl B]", "T[Podíl C]"}
+
+
+def test_odpojena_tabulka_a_jeji_slicer():
+    from types import SimpleNamespace as N
+    from kontroly import duplicitni_miry, slicer_bez_vztahu, tabulky_bez_vztahu
+    from pbip import Mira
+    def viz(stranka, nazev, typ, *pole):
+        return N(stranka=stranka, nazev=nazev, typ=typ, skryty=False, pole=lambda bez_selektoru=False: set(pole))
+    tab = [N(nazev=n, skryta=False, m_vyraz="let", vypoctova_skupina=False) for n in ("Seznam", "Měna", "Osiřelá")]
+    miry = [Mira("F", n, "SUM ( F[x] )") for n in ("P10", "P10 spodek")]
+    p = N(vztahy=[N(tabulka_z="F", tabulka_do="D", kardinalita_z="many", kardinalita_do="one", aktivni=True)], tabulky=tab, miry=miry, miry_reportu=[],
+          sloupce=[N(tabulka=t.nazev, nazev="x", plny="", vypocet="") for t in tab], kde=lambda v: v.nazev,
+          vizualy=[viz("s1", "tab", "tableEx", ("Seznam", "x")), viz("s1", "sl1", "slicer", ("Seznam", "x")), viz("s1", "sl2", "slicer", ("Měna", "x")),
+                   viz("s1", "tab2", "tableEx", ("Měna", "x"), ("F", "x")), viz("s2", "sl3", "slicer", ("Měna", "x")),
+                   viz("s1", "pas", "lineChart", ("F", "P10"), ("F", "P10 spodek"))])
+    assert {(n.objekt, n.uroven) for n in tabulky_bez_vztahu(p)} == {("Seznam", "info"), ("Měna", "varovani"), ("Osiřelá", "varovani")}
+    assert "sl1" not in {n.objekt for n in slicer_bez_vztahu(p)} and "sl3" in {n.objekt for n in slicer_bez_vztahu(p)}
+    assert [n.uroven for n in duplicitni_miry(p)] == ["info"]
+    p.vizualy = p.vizualy[:-1]
+    assert [n.uroven for n in duplicitni_miry(p)] == ["varovani"]
+
+
+def test_ciselne_literaly_vyberu():
+    from kontroly import _literaly
+    assert list(_literaly([{"Literal": {"Value": x}} for x in ("2026L", "1.5D", "true", "null")])) == ["2026", "1.5", "true"]
+
+
+def test_filtr_nalezu_se_nevesi_na_prepinac_skrytych():
+    """Přepínač „Zobrazit skryté“ na plánku má třídu chip, ale žádné data-k – obsluha filtru na něm padala."""
+    import html_report
+    assert "'.chip[data-k]'" in html_report.JS and "'.chip')" not in html_report.JS
