@@ -230,6 +230,9 @@ data ani obrázky, jen názvy.
 Jediné, co Python smysluplně nenapíše, je **slovní shrnutí pro klienta** (co čísla znamenají pro jeho reporting).
 Bez něj je v HTML hotový prompt pro AI; text od AI (nebo vlastní, Markdown) přidáš `--shrnuti shrnuti.md`.
 
+🎄 `--motiv vanoce` udělá HTML report ve vánočním vzhledu (světýlka, sníh, zimní krajina). Obsah, čísla a barvy závažnosti
+jsou stejné, bez přepínače zůstává běžný vzhled.
+
 ### Nastavení klienta, výjimky, baseline, exit kódy
 
 `--nastaveni klient.json` (vzor `nastaveni_priklad.json`, jen standardní knihovna, žádný YAML):

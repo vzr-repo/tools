@@ -276,6 +276,9 @@ The one thing Python can't write meaningfully is the **narrative summary for the
 their reporting). Without it the HTML shows a ready-made AI prompt; add the AI's text (or your own, Markdown) with
 `--summary summary.md`.
 
+🎄 `--theme christmas` gives the HTML report a Christmas look (lights, snow, a winter scene). Content, numbers and severity
+colours stay the same; without the switch you get the regular look.
+
 **How the RLS check computes reach:** a role filter travels only along active relationships, from the one side to the
 many side (for many-to-many from the "to" side to the "from" side); the other way only for 1:1 relationships or with
 *Apply security filter in both directions*. RLS never uses USERELATIONSHIP or bidirectional cross-filtering without the
