@@ -506,8 +506,8 @@ def vykon_vizualu(p: Projekt):
         skryte = sum(k for (_, skryta), k in stranky.items() if skryta)
         kde_cs = ", ".join(f"{s} ({k})" for (s, _), k in stranky.items())
         out.append(_nalez("P14", "varovani", "vykon", f"{tabulka_miry.get(mira, '')}[{mira}]",
-                          L(f"Míra je aktivním filtrem {len(vizualy)} vizuálů" + (f", z toho {skryte} na skrytých stránkách" if skryte else "") + f": {kde_cs}.",
-                            f"The measure is an active filter of {len(vizualy)} visuals" + (f", {skryte} of them on hidden pages" if skryte else "") + f": {kde_cs}."),
+                          L(f"Míra je aktivním filtrem {len(vizualy)} {'vizuálu' if len(vizualy) == 1 else 'vizuálů'}" + (f", z toho {skryte} na skrytých stránkách" if skryte else "") + f": {kde_cs}.",
+                            f"The measure is an active filter of {len(vizualy)} visual{'' if len(vizualy) == 1 else 's'}" + (f", {skryte} of them on hidden pages" if skryte else "") + f": {kde_cs}."),
                           mista=tuple((v.stranka, v.nazev) for v in vizualy), klic="filtr vizuálu přes míru"))
     for st in p.stranky:
         objekty = [v for v in p.vizualy if v.stranka == st.nazev and not v.skryty and "visualGroup" not in v.data]
