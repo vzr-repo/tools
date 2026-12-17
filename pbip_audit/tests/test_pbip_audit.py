@@ -846,10 +846,52 @@ def test_planek_v_reportu(tmp_path, monkeypatch):
     assert set(re.findall(r"data-open='([^']+)'", h)) <= set(ids)                 # odkazy z tabulky na skupiny nálezů
 
 
-def test_instalator_skillu_kopiruje_vsechny_moduly():
-    slozka = Path(__file__).resolve().parents[1]
-    text = (slozka / "instaluj_skill.py").read_text(encoding="utf-8")
-    assert not [f.name for f in slozka.glob("*.py") if f.name != "instaluj_skill.py" and f'"{f.name}"' not in text]
+def _instaluj(tmp_path, *volby):
+    import os
+    import subprocess
+    koren = Path(__file__).resolve().parents[1]
+    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "PBIP_AUDIT_LANG")}
+    env |= {"HOME": str(tmp_path / "domov"), "USERPROFILE": str(tmp_path / "domov"), "PYTHONUTF8": "1"}
+    return subprocess.run([sys.executable, str(koren / "instaluj_skill.py"), *volby], capture_output=True, text=True, encoding="utf-8", env=env)
+
+
+def test_kopie_skriptu_ve_skillu_je_aktualni():
+    """npx skills i ostatní instalátory berou jen složku se SKILL.md, proto jsou skripty i v ní."""
+    import instaluj_skill
+    kopie = instaluj_skill.SKILL / "scripts"
+    cti = lambda f: f.read_text(encoding="utf-8")
+    assert {f.name for f in kopie.iterdir() if f.is_file()} == {f.name for f in instaluj_skill.skripty()}
+    stare = [f.name for f in instaluj_skill.skripty() if cti(f) != cti(kopie / f.name)]
+    assert not stare, f"spusť python pbip_audit/instaluj_skill.py --balicek ({', '.join(stare)})"
+
+
+def test_skill_odpovida_specifikaci():
+    """agentskills.io: name = jméno složky, popis do 1024 znaků – delší některé nástroje odmítnou."""
+    import instaluj_skill
+    hlava = (instaluj_skill.SKILL / "SKILL.md").read_text(encoding="utf-8").split("---")[1]
+    assert re.search(r"^name: (.+)$", hlava, re.M)[1] == instaluj_skill.SKILL.name
+    assert len(re.search(r"^description: (.+)$", hlava, re.M)[1]) <= 1024
+
+
+@pytest.mark.parametrize("volby,ceka", [
+    ([], ["domov/.claude"]), (["--pro", "codex"], ["domov/.agents"]), (["--for", "gemini", "cursor", "copilot"], ["domov/.agents"]),
+    (["--pro", "vse"], ["domov/.agents", "domov/.claude"]), (["--pro", "vse", "--projekt", "PROJEKT"], ["projekt/.agents", "projekt/.claude"])])
+def test_instalator_podle_nastroje(tmp_path, volby, ceka):
+    (tmp_path / "projekt").mkdir()
+    r = _instaluj(tmp_path, *[str(tmp_path / "projekt") if v == "PROJEKT" else v for v in volby])
+    assert r.returncode == 0, r.stderr
+    nalezeno = sorted(p.parents[2].relative_to(tmp_path).as_posix() for p in tmp_path.rglob("SKILL.md"))
+    assert nalezeno == ceka
+    for p in tmp_path.rglob("SKILL.md"):
+        assert (p.parent / "scripts" / "audit.py").exists()
+
+
+def test_instalator_vlastni_slozka_a_chyby(tmp_path):
+    r = _instaluj(tmp_path, "--folder", str(tmp_path / "moje skilly"), "--lang", "en")
+    assert "Skill installed" in r.stdout and (tmp_path / "moje skilly/pbip-audit/scripts/jazyk.py").exists()
+    assert not (tmp_path / "domov").exists()                                      # --slozka sama neinstaluje i do Claude Code
+    assert _instaluj(tmp_path, "--projekt", str(tmp_path / "neni")).returncode == 2
+    assert _instaluj(tmp_path, "--pro", "neznamy").returncode == 2
 
 
 # ------------------------------------------------------------------ soupis vizuálů (--visual-map)

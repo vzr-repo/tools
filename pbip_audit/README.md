@@ -74,7 +74,7 @@ python pbip_audit/oprav.py "cesta/k/MujReport.pbip" navrh.csv --zapsat     # zá
 displayFolder, lineageTag); opakované spuštění se stejným návrhem nic nezmění. Po zápisu projekt znovu načte a ověří,
 že počty tabulek / sloupců / měr sedí. Přejmenování záměrně neumí (musí se opravit i odkazy v DAX a vizuálech).
 
-## Plugin / skill pro Claude Code
+## Skill pro Claude Code, Codex, Gemini CLI, Copilot a Cursor
 
 Skill **pbip-audit**: v Claude Code stačí napsat např. „zkontroluj mi report v C:\…\Sales.pbip“ nebo „připrav můj model
 pro Copilota“ – Claude se zeptá na cestu, spustí audit a dokumentaci, shrne výsledek a nabídne další kroky (návrh popisů,
@@ -89,8 +89,23 @@ skrytí polí) – nic nemění bez souhlasu.
 
 Aktualizace: `/plugin marketplace update vzr-tools` (nebo zapnutá automatická aktualizace marketplace).
 
-**Ruční instalace** (např. při vývoji skriptů): `python pbip_audit/instaluj_skill.py` – zkopíruje skill a skripty do
-`~/.claude/skills/pbip-audit`; spusť po každé změně skriptů. Plugin a ruční instalaci nemíchej, jinak budeš mít skill dvakrát.
+**Další nástroje.** Skill používá otevřený formát [Agent Skills](https://agentskills.io), který umí i Codex, Gemini CLI,
+GitHub Copilot a Cursor. Rozbal zip a spusť:
+
+| Příkaz | Kam nainstaluje |
+|---|---|
+| `python pbip_audit/instaluj_skill.py` | Claude Code (`~/.claude/skills`) |
+| `python pbip_audit/instaluj_skill.py --pro codex` | Codex, stejně `gemini`, `copilot`, `cursor` (společná složka `~/.agents/skills`) |
+| `python pbip_audit/instaluj_skill.py --pro vse` | všechny najednou |
+| `python pbip_audit/instaluj_skill.py --pro vse --projekt .` | jen do projektu, jde dát do Gitu pro celý tým |
+| `python pbip_audit/instaluj_skill.py --slozka "D:/skills"` | kamkoli, pro další nástroje se `SKILL.md` |
+
+Kdo má Node.js, nemusí stahovat nic: `npx skills add vzr-repo/tools`.
+
+- Nástroj musí umět spouštět příkazy na tvém počítači. Chat v prohlížeči audit nespustí, tomu nahraj hotový `audit_<nazev>.md`.
+- Plugin a ruční instalaci pro Claude Code nemíchej, jinak budeš mít skill dvakrát.
+- Vývoj: po změně skriptů spusť `python pbip_audit/instaluj_skill.py --balicek`. Obnoví kopii skriptů ve `skills/pbip-audit/scripts`,
+  ze které berou plugin a `npx skills`. Hlídá to test.
 
 Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/RuiRomano/pbip-demo),
 [RuiRomano/pbip-demo-agentic](https://github.com/RuiRomano/pbip-demo-agentic),

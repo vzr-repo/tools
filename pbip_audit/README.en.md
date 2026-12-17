@@ -90,7 +90,7 @@ Desktop uses (dataType, isHidden, formatString, displayFolder, lineageTag); runn
 nothing. After writing it reloads the project and checks that the table / column / measure counts still match.
 It deliberately does **not** rename objects – a rename also has to fix references in DAX and visuals.
 
-## Claude Code plugin / skill
+## Skill for Claude Code, Codex, Gemini CLI, Copilot and Cursor
 
 The **pbip-audit** skill: in Claude Code just say e.g. "audit my report in C:\…\Sales.pbip" or "get my model ready for
 Copilot" – Claude asks for the path, runs the audit and documentation, summarises the result and offers next steps
@@ -106,8 +106,23 @@ the skill runs the scripts with `--lang en`.
 
 Update: `/plugin marketplace update vzr-tools` (or turn on auto-update for the marketplace).
 
-**Manual install** (e.g. while developing the scripts): `python pbip_audit/instaluj_skill.py` – copies the skill and the
-scripts into `~/.claude/skills/pbip-audit`; run it after every change. Don't use both, or you'll have the skill twice.
+**Other tools.** The skill uses the open [Agent Skills](https://agentskills.io) format, which Codex, Gemini CLI, GitHub Copilot
+and Cursor read too. Unzip the download and run:
+
+| Command | Installs to |
+|---|---|
+| `python pbip_audit/instaluj_skill.py` | Claude Code (`~/.claude/skills`) |
+| `python pbip_audit/instaluj_skill.py --for codex` | Codex, likewise `gemini`, `copilot`, `cursor` (shared folder `~/.agents/skills`) |
+| `python pbip_audit/instaluj_skill.py --for all` | all of them |
+| `python pbip_audit/instaluj_skill.py --for all --project .` | one project only, can be committed for the whole team |
+| `python pbip_audit/instaluj_skill.py --folder "D:/skills"` | anywhere, for other tools that read `SKILL.md` |
+
+With Node.js there is nothing to download: `npx skills add vzr-repo/tools`.
+
+- The tool must be able to run commands on your computer. A browser chat can't run the audit, so upload the finished `audit_<name>.md` there.
+- For Claude Code use either the plugin or the manual install, or you'll have the skill twice.
+- Development: after changing the scripts run `python pbip_audit/instaluj_skill.py --bundle`. It refreshes the copy in
+  `skills/pbip-audit/scripts`, which the plugin and `npx skills` use. A test checks it.
 
 Tested on public projects: [RuiRomano/pbip-demo](https://github.com/RuiRomano/pbip-demo),
 [RuiRomano/pbip-demo-agentic](https://github.com/RuiRomano/pbip-demo-agentic),

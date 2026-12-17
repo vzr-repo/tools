@@ -14,12 +14,10 @@ Podporované formáty: report PBIR (`definition/pages`) i starší `report.json`
 víc reportů v jedné složce (párují se s modelem podle `definition.pbir`).
 
 ## Kde jsou skripty (`<SCRIPTS>`)
-`<SKILL>` je složka tohoto souboru. Skripty leží podle způsobu instalace:
-- **plugin** (`/plugin install pbip-audit@vzr-tools`): o dvě úrovně výš, `<SKILL>/../..` (tam je `audit.py`),
-- **ruční instalace** (`instaluj_skill.py`) nebo rozbalený skill: `<SKILL>/scripts`.
-
-Na začátku jednou ověř, kde leží `audit.py` (`Test-Path` / `ls`), a tu složku dál používej jako `<SCRIPTS>`.
-Do složky pluginu nic nezapisuj – výstupy patří vedle auditovaného projektu.
+`<SKILL>` je složka tohoto souboru, skripty jsou v `<SKILL>/scripts`. Na začátku jednou ověř, že tam je `audit.py`
+(`Test-Path` / `ls`), a tu složku dál používej jako `<SCRIPTS>`. Když tam není, instalace je neúplná: řekni to uživateli
+a odkaž ho na https://github.com/vzr-repo/tools (skripty nepiš znovu sám).
+Do složky skillu nic nezapisuj – výstupy patří vedle auditovaného projektu.
 
 ## Postup
 
@@ -52,6 +50,9 @@ python "<SCRIPTS>/ai_dokumentace.py" "<cesta>" --vystup "<výstup>" --bez-m     
 Výstupy: `audit_<název>.md` (souhrn, skóre AI, nálezy podle oblastí s doporučením), `audit_<název>.csv` (všechny
 nálezy, otevřeš v Excelu), `audit_<název>.html` (grafický report pro klienta), `dax_<název>.md` (navržené přepisy měr
 před / po, jsou-li), `runtime_checks_<název>.dax` (dotazy nad daty, které si spustí uživatel – ty je nespouštěj), `model_<název>.md` (celý model a stránky pro AI), u `--vse` navíc `audit_souhrn.md`.
+
+**Vánoční vzhled** HTML zapne `--motiv vanoce` (anglicky `--theme christmas`), jen na přání. Když na Windows skript spadne
+na `WinError 6` (chyba Pythonu 3.12), spusť ho znovu jako `python -S …`.
 
 **Soupis vizuálů** (`visual_map_<název>.csv`) přidá `--visual-map`; použij ho, když uživatel chce inventuru reportu nebo hledá,
 kde se které pole používá.
