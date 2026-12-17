@@ -115,7 +115,7 @@ def main():
     for st in p.stranky:
         if st.nazev in bez or st.skryta:
             continue
-        vis = pages / st.nazev / "visuals"
+        vis = (st.slozka or pages / st.nazev) / "visuals"
         k = vis / kotva / "visual.json" if kotva else None
         if k and k.exists():
             kp = json.loads(k.read_text(encoding="utf-8"))["position"]
