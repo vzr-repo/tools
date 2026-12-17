@@ -87,7 +87,12 @@ skrytí polí) – nic nemění bez souhlasu.
 /plugin install pbip-audit@vzr-tools
 ```
 
-Aktualizace: `/plugin marketplace update vzr-tools` (nebo zapnutá automatická aktualizace marketplace).
+Aktualizace: v terminálu spusť oba příkazy a Claude Code restartuj. Nebo v `/plugin` zapni u marketplace `vzr-tools` auto-update.
+
+```
+claude plugin marketplace update vzr-tools
+claude plugin update pbip-audit@vzr-tools
+```
 
 **Další nástroje.** Skill používá otevřený formát [Agent Skills](https://agentskills.io), který umí i Codex, Gemini CLI,
 GitHub Copilot a Cursor. Rozbal zip a spusť:
@@ -247,7 +252,7 @@ data ani obrázky, jen názvy.
 Jediné, co Python smysluplně nenapíše, je **slovní shrnutí pro klienta** (co čísla znamenají pro jeho reporting).
 Bez něj je v HTML hotový prompt pro AI; text od AI (nebo vlastní, Markdown) přidáš `--shrnuti shrnuti.md`.
 
-🎄 `--motiv vanoce` udělá HTML report ve vánočním vzhledu (světýlka, sníh, zimní krajina). Obsah, čísla a barvy závažnosti
+🎄 `--motiv vanoce` udělá HTML report ve vánočním vzhledu, `--html --motiv vanoce` oba vzhledy (`audit_X.html` a `audit_X_vanoce.html`) (světýlka, sníh, zimní krajina). Obsah, čísla a barvy závažnosti
 jsou stejné, bez přepínače zůstává běžný vzhled.
 
 ### Nastavení klienta, výjimky, baseline, exit kódy

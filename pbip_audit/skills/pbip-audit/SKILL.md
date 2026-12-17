@@ -51,7 +51,7 @@ Výstupy: `audit_<název>.md` (souhrn, skóre AI, nálezy podle oblastí s dopor
 nálezy, otevřeš v Excelu), `audit_<název>.html` (grafický report pro klienta), `dax_<název>.md` (navržené přepisy měr
 před / po, jsou-li), `runtime_checks_<název>.dax` (dotazy nad daty, které si spustí uživatel – ty je nespouštěj), `model_<název>.md` (celý model a stránky pro AI), u `--vse` navíc `audit_souhrn.md`.
 
-**Vánoční vzhled** HTML zapne `--motiv vanoce` (anglicky `--theme christmas`), jen na přání. Když na Windows skript spadne
+**Vánoční vzhled** HTML zapne `--motiv vanoce` (anglicky `--theme christmas`), jen na přání; s `--html` vzniknou oba vzhledy. Když na Windows skript spadne
 na `WinError 6` (chyba Pythonu 3.12), spusť ho znovu jako `python -S …`.
 
 **Soupis vizuálů** (`visual_map_<název>.csv`) přidá `--visual-map`; použij ho, když uživatel chce inventuru reportu nebo hledá,
