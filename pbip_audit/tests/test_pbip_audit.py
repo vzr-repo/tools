@@ -789,3 +789,64 @@ def test_miry_reportu_legacy_a_tenky(tmp_path):
     assert [m.nazev for m in Projekt(rep).miry_reportu] == ["Nová"]
     zapis(rep / "definition.pbir", {"version": "4.0", "datasetReference": {"byConnection": {"connectionString": "x"}}})
     assert not [n for n in spust(Projekt(rep)) if n.kod in ("M11", "R11")]  # bez modelu není s čím porovnat
+
+
+# ------------------------------------------------------------------ plánek stránek v HTML
+def s_vizualy(koren: Path, *vizualy) -> Path:
+    """pbir_projekt s vlastními vizuály: (název, typ nebo None = skupina, (x, y, š, v), další klíče)."""
+    pbip = pbir_projekt(koren)
+    for nazev, typ, (x, y, w, h), dalsi in vizualy:
+        d = {"name": nazev, "position": {"x": x, "y": y, "z": 0, "width": w, "height": h}, **dalsi}
+        d["visualGroup" if typ is None else "visual"] = {"displayName": nazev} if typ is None else {
+            "visualType": typ, "query": {"queryState": {"Y": {"projections": [{"field": sloupec_ref("Prodej", "Tržby", "Measure")}]}}},
+            **({"visualContainerObjects": {"title": [{"properties": {"text": {"expr": {"Literal": {"Value": f"'{dalsi['titul']}'"}}}}}]}} if "titul" in dalsi else {})}
+        zapis(koren / "Mini.Report" / "definition" / "pages" / "s1" / "visuals" / nazev / "visual.json", d)
+    return pbip
+
+
+def test_pozice_ve_skupine(tmp_path):
+    p = Projekt(s_vizualy(tmp_path, ("sk1", None, (700, 300, 400, 300), {}), ("sk2", None, (50, 50, 300, 200), {"parentGroupName": "sk1"}),
+                          ("a", "lineChart", (10, 10, 200, 100), {"parentGroupName": "sk2"}),
+                          ("b", "lineChart", (900, 100, 300, 100), {"parentGroupName": "sk1"})))
+    v = {x.nazev: x for x in p.vizualy}
+    assert p.pozice(v["a"]) == (760, 360, 200, 100) and p.pozice(v["graf"]) == (0, 0, 600, 300)
+    nalezy = spust(p)
+    assert not any(("s1", "a") in n.mista for n in nalezy if n.kod == "R05")     # relativně by ležel přes „graf“
+    assert [n.mista for n in nalezy if n.kod == "R04"] == [(("s1", "b"),)]       # 700 + 900 + 300 je za okrajem
+
+
+def test_planek_html(tmp_path):
+    import planek
+    p = Projekt(s_vizualy(tmp_path, ("sk", None, (640, 320, 400, 300), {"isHidden": True}),
+                          ("vSkupine", "lineChart", (0, 40, 320, 180), {"parentGroupName": "sk", "titul": "<b>Zisk</b>"})))
+    nalezy = spust(p)
+    klic = planek.klice(p)
+    h = planek.html_planky(p, nalezy, klic)
+    assert set(klic) == {("s1", x) for x in ("graf", "rozbity", "slicer", "vSkupine")}      # skupina se nekreslí
+    k = klic[("s1", "vSkupine")]
+    box = re.search(rf"<button[^>]*id='b-{k}'.*?</button>", h)[0]
+    assert "left:50%;top:50%;width:25%;height:25%" in box and " skr'" in box and "ID vSkupine" in box
+    assert "&lt;b&gt;Zisk" in box and "<b>Zisk" not in h and "Zobrazit skryté (1)" in h
+    rozbity = klic[("s1", "rozbity")]
+    assert re.search(rf"id='b-{rozbity}' class='vz critical'", h)                 # nejzávažnější nález určuje barvu
+    radek = re.search(rf"<tr id='r-{rozbity}'>.*?</tr>", h)[0]
+    assert "<code>rozbity</code>" in radek and "R11" in radek and "Zmizelý" in radek
+
+
+def test_planek_v_reportu(tmp_path, monkeypatch):
+    import audit
+    monkeypatch.setattr(sys, "argv", ["audit.py", str(pbir_projekt(tmp_path)), "--vystup", str(tmp_path / "out"), "--html"])
+    with pytest.raises(SystemExit):
+        audit.main()
+    h = (tmp_path / "out" / "audit_Mini.html").read_text(encoding="utf-8")
+    assert "Plánek stránek" in h
+    ids = re.findall(r" id='([^']+)'", h)
+    assert len(ids) == len(set(ids))
+    assert set(re.findall(r"data-plan='([^']+)'", h)) <= {i[2:] for i in ids if i.startswith("b-")}
+    assert set(re.findall(r"data-open='([^']+)'", h)) <= set(ids)                 # odkazy z tabulky na skupiny nálezů
+
+
+def test_instalator_skillu_kopiruje_vsechny_moduly():
+    slozka = Path(__file__).resolve().parents[1]
+    text = (slozka / "instaluj_skill.py").read_text(encoding="utf-8")
+    assert not [f.name for f in slozka.glob("*.py") if f.name != "instaluj_skill.py" and f'"{f.name}"' not in text]

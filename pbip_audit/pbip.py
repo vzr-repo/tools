@@ -483,6 +483,8 @@ def nacti_legacy_report(soubor: Path):
                     "position": {k: vc.get(k, 0) for k in ("x", "y", "z", "width", "height")}}
             if sv.get("showAllRoles"):
                 visual["showAllRoles"] = sv["showAllRoles"]                     # „zobrazit položky bez dat“
+            if c.get("parentGroupName"):
+                data["parentGroupName"] = c["parentGroupName"]
             if "singleVisualGroup" in c:
                 data["visualGroup"] = c["singleVisualGroup"]
             if sv.get("display", {}).get("mode") == "hidden" or c.get("isHidden"):
@@ -619,6 +621,25 @@ class Projekt:
         st = self.stranka(v.stranka)
         jmeno = v.titulek if v.titulek and not v.titulek.startswith("=") else v.typ
         return f"{st.zobrazeny if st else v.stranka} / {jmeno} ({v.nazev[:8]})"
+
+    def skupiny(self, v: Vizual) -> list[Vizual]:
+        """Skupiny, ve kterých vizuál leží, od nejbližší po vnější."""
+        if not hasattr(self, "_skupiny"):
+            self._skupiny = {(s.stranka, s.data.get("name", s.nazev)): s for s in self.vizualy if "visualGroup" in s.data}
+        out, rodic = [], v.data.get("parentGroupName")
+        while rodic and (s := self._skupiny.get((v.stranka, rodic))) and s not in out:
+            out.append(s)
+            rodic = s.data.get("parentGroupName")
+        return out
+
+    def pozice(self, v: Vizual) -> tuple[float, float, float, float]:
+        """(x, y, šířka, výška) na stránce. V souboru je pozice vizuálu ve skupině relativní k té skupině."""
+        pos = [x.data.get("position") or {} for x in (v, *self.skupiny(v))]
+        return sum(q.get("x") or 0 for q in pos), sum(q.get("y") or 0 for q in pos), pos[0].get("width") or 0, pos[0].get("height") or 0
+
+    def mista(self, t: str, c: str, bez_selektoru: bool = False) -> tuple[tuple[str, str], ...]:
+        """(stránka, vizuál) všech vizuálů, které používají pole – interní názvy, pro Nalez.mista."""
+        return tuple((v.stranka, v.nazev) for v in self.vizualy if (t, c) in v.pole(bez_selektoru))
 
     def pouzita_pole(self, bez_selektoru: bool = False) -> dict[tuple[str, str], list[str]]:
         """(Tabulka, Pole) -> seznam „stránka/vizuál“, kde se pole používá."""

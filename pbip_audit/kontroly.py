@@ -101,6 +101,7 @@ class Nalez:
     navrh: str = ""      # navržený nový DAX celé míry (kontroly D…)
     presny: bool = False  # True = přepis dává stejný výsledek; False = ověřit v Desktopu
     priorita: int = 1    # 0 = v rámci úrovně první (kontroly P…)
+    mista: tuple = ()    # kde na plánku stránek: ((stránka, vizuál), …) interními názvy; vizuál "" = celá stránka
     mimo_vizual: bool = False  # nález rychlosti u míry, kterou žádný vizuál nepoužívá – v MD a HTML se jen spočítá
 
     @property
@@ -674,7 +675,8 @@ def ols_pouzita_pole(p: Projekt):
                                  L(f"Vizuál používá {pole[0]}[{pole[1]}], které role skrývá (OLS).",
                                    f"A visual uses {pole[0]}[{pole[1]}], which the role hides (OLS)."),
                                  L("Uživateli role vizuál ukáže chybu – udělej pro něj jinou stránku/report, nebo pole nechej viditelné.",
-                                   "Users of the role see an error in the visual – give them another page/report, or keep the field visible.")))
+                                   "Users of the role see an error in the visual – give them another page/report, or keep the field visible."),
+                                 mista=p.mista(*pole, True)))
         for m in p.miry + p.miry_reportu:
             _, ref_s = dax_odkazy(m.dax)
             zakazane = sorted(f"{t}[{c}]" for t, c in ref_s if (t, c) in skryte)
@@ -691,7 +693,7 @@ def ols_pouzita_pole(p: Projekt):
 def vizualy_bez_titulku(p: Projekt):
     return [Nalez("R01", "info", "report", p.kde(v), L(f"{v.typ} nemá vlastní titulek.", f"{v.typ} has no custom title."),
                   L("Titulek „Co · jednotka · období“ (např. „Výdaje podle oblastí, mil. Kč, 2025“) pomáhá lidem i AI.",
-                    "A \"What · unit · period\" title (e.g. \"Spending by area, € m, 2025\") helps people and AI."))
+                    "A \"What · unit · period\" title (e.g. \"Spending by area, € m, 2025\") helps people and AI."), mista=((v.stranka, v.nazev),))
             for v in p.vizualy if v.typ in DATOVE_VIZUALY and not v.skryty and not v.titulek]
 
 
@@ -703,7 +705,7 @@ def natvrdo_barvy(p: Projekt):
         if barvy and v.typ in DATOVE_VIZUALY:
             out.append(Nalez("R02", "info", "report", p.kde(v), L(f"Barvy zapsané ve vizuálu: {', '.join(barvy)}.", f"Colours hard-coded in the visual: {', '.join(barvy)}."),
                              L("Přesuň barvy do theme (dataColors / visualStyles), jinak se při změně vzhledu zapomenou.",
-                               "Move colours to the theme (dataColors / visualStyles), otherwise they get forgotten when the look changes.")))
+                               "Move colours to the theme (dataColors / visualStyles), otherwise they get forgotten when the look changes."), mista=((v.stranka, v.nazev),)))
     return out
 
 
@@ -711,9 +713,10 @@ def natvrdo_barvy(p: Projekt):
 def mimo_platno(p: Projekt):
     out = []
     for v in p.vizualy:
-        s, pos = p.stranka(v.stranka), v.data.get("position", {})
-        if s and not v.skryty and (pos.get("x", 0) + pos.get("width", 0) > s.sirka + 2 or pos.get("y", 0) + pos.get("height", 0) > s.vyska + 2):
-            out.append(Nalez("R04", "varovani", "report", p.kde(v), L("Vizuál přesahuje plátno stránky.", "Visual extends beyond the page canvas."), L("Posuň / zmenši ho.", "Move / resize it.")))
+        s, (x, y, w, h) = p.stranka(v.stranka), p.pozice(v)
+        if s and not v.skryty and (x + w > s.sirka + 2 or y + h > s.vyska + 2):
+            out.append(Nalez("R04", "varovani", "report", p.kde(v), L("Vizuál přesahuje plátno stránky.", "Visual extends beyond the page canvas."), L("Posuň / zmenši ho.", "Move / resize it."),
+                             mista=((v.stranka, v.nazev),)))
     return out
 
 
@@ -724,12 +727,13 @@ def prekryvy(p: Projekt):
         vv = [v for v in p.vizualy if v.stranka == s.nazev and v.typ in DATOVE_VIZUALY and not v.skryty]
         for i, a in enumerate(vv):
             for b in vv[i + 1:]:
-                pa, pb = a.data["position"], b.data["position"]
-                sx = min(pa["x"] + pa["width"], pb["x"] + pb["width"]) - max(pa["x"], pb["x"])
-                sy = min(pa["y"] + pa["height"], pb["y"] + pb["height"]) - max(pa["y"], pb["y"])
+                (ax, ay, aw, ah), (bx, by, bw, bh) = p.pozice(a), p.pozice(b)
+                sx = min(ax + aw, bx + bw) - max(ax, bx)
+                sy = min(ay + ah, by + bh) - max(ay, by)
                 if sx > 8 and sy > 8:
                     out.append(Nalez("R05", "varovani", "report", f"{s.zobrazeny}: {p.kde(a).split(' / ', 1)[1]} × {p.kde(b).split(' / ', 1)[1]}", L("Datové vizuály se překrývají.", "Data visuals overlap."),
-                                     L("Překryv schovává data a ruší klikání.", "Overlaps hide data and interfere with clicking.")))
+                                     L("Překryv schovává data a ruší klikání.", "Overlaps hide data and interfere with clicking."),
+                                     mista=((a.stranka, a.nazev), (b.stranka, b.nazev))))
     return out
 
 
@@ -741,11 +745,12 @@ def vykon_stranky(p: Projekt):
         if n > vykon.prahy(p)["vizualy"]:                                        # do 20 jen ke zvážení
             out.append(Nalez("R06", "varovani" if n > 20 else "info", "report", s.zobrazeny, L(f"Stránka má {n} datových vizuálů.", f"Page has {n} data visuals."),
                              L("Každý vizuál = dotaz do modelu. Nad ~20 se stránka znatelně zpomalí – slouč karty, rozděl stránku.",
-                               "Each visual = a query to the model. Above ~20 the page slows down noticeably – merge cards, split the page.")))
+                               "Each visual = a query to the model. Above ~20 the page slows down noticeably – merge cards, split the page."), mista=((s.nazev, ""),)))
     for v in p.vizualy:
         k = len(v.pole())
         if k > 12:
-            out.append(Nalez("R06", "info", "report", p.kde(v), L(f"Vizuál používá {k} polí.", f"Visual uses {k} fields."), L("Zvaž, zda jsou všechna potřeba.", "Consider whether all are needed.")))
+            out.append(Nalez("R06", "info", "report", p.kde(v), L(f"Vizuál používá {k} polí.", f"Visual uses {k} fields."), L("Zvaž, zda jsou všechna potřeba.", "Consider whether all are needed."),
+                             mista=((v.stranka, v.nazev),)))
     return out
 
 
@@ -762,7 +767,7 @@ def ulozene_vybery_slicru(p: Projekt):
                     en = ", ".join(hodnoty[:5]) or "(value not readable – check in Desktop)"
                     out.append(Nalez("R08", "info", "report", p.kde(v), L(f"Slicer má uložený výběr: {cs}.", f"Slicer has a saved selection: {en}."),
                                      L("Ctrl+S v Desktopu ukládá aktuální výběr jako výchozí – ověř, že je to záměr.",
-                                       "Ctrl+S in Desktop saves the current selection as the default – check that it is intended.")))
+                                       "Ctrl+S in Desktop saves the current selection as the default – check that it is intended."), mista=((v.stranka, v.nazev),)))
     return out
 
 
@@ -783,7 +788,7 @@ def alt_text(p: Projekt):
             if not alt:
                 out.append(Nalez("R10", "info", "ai", p.kde(v), L("Vizuál nemá alternativní text.", "Visual has no alt text."),
                                  L("Alt text (Formát → Obecné → Alternativní text) čtou čtečky obrazovky i AI nástroje.",
-                                   "Alt text (Format → General → Alt text) is read by screen readers and AI tools.")))
+                                   "Alt text (Format → General → Alt text) is read by screen readers and AI tools."), mista=((v.stranka, v.nazev),)))
     return out
 
 
@@ -795,12 +800,13 @@ def neexistujici_pole(p: Projekt):
     tabulky = {t.nazev for t in p.tabulky}
     ostre = p.pouzita_pole(bez_selektoru=True)
     out = [Nalez("R11", "chyba", "report", ", ".join(kde[:3]), L(f"Vizuál odkazuje na neexistující pole {t}[{c}].", f"Visual references a non-existent field {t}[{c}]."),
-                 L("Pole bylo přejmenováno nebo smazáno – vizuál ukáže chybu.", "The field was renamed or deleted – the visual shows an error."))
+                 L("Pole bylo přejmenováno nebo smazáno – vizuál ukáže chybu.", "The field was renamed or deleted – the visual shows an error."),
+                 mista=p.mista(t, c, True))
            for (t, c), kde in ostre.items() if t in tabulky and (t, c) not in zname]
     out += [Nalez("R13", "info", "report", ", ".join(kde[:3]), L(f"Osiřelé formátování: barva / styl pro hodnotu ze smazaného pole {t}[{c}].",
                     f"Orphaned formatting: colour / style for a value of the deleted field {t}[{c}]."),
                   L("Nic se nerozbije, jen zbytečné nastavení – vyčistí se resetem formátování vizuálu.",
-                    "Nothing breaks, it's just clutter – resetting the visual's formatting cleans it up."))
+                    "Nothing breaks, it's just clutter – resetting the visual's formatting cleans it up."), mista=p.mista(t, c))
             for (t, c), kde in p.pouzita_pole().items() if t in tabulky and (t, c) not in zname and (t, c) not in ostre]
     return out
 
@@ -821,14 +827,14 @@ def slicer_bez_vztahu(p: Projekt):
             if t in tabulky and t not in zapojene and "NAMEOF" not in tabulky[t].m_vyraz.upper():
                 out.append(Nalez("R14", "info" if t in cte_mira else "varovani", "report", p.kde(v), L(f"Slicer filtruje {t}[{c}], ale tabulka nemá aktivní vztah.", f"Slicer filters {t}[{c}], but the table has no active relationship."),
                                  L("Výběr nic nezmění (pokud ho nečte míra přes SELECTEDVALUE) – připoj tabulku vztahem.",
-                                   "The selection changes nothing (unless a measure reads it via SELECTEDVALUE) – connect the table with a relationship.")))
+                                   "The selection changes nothing (unless a measure reads it via SELECTEDVALUE) – connect the table with a relationship."), mista=((v.stranka, v.nazev),)))
     return out
 
 
 @kontrola
 def skryte_stranky(p: Projekt):
     return [Nalez("R03", "info", "report", s.zobrazeny, L("Stránka je skrytá.", "Page is hidden."),
-                  L("Ověř, že má být (tooltip / drill-through / pracovní).", "Check that it should be (tooltip / drill-through / work page)."))
+                  L("Ověř, že má být (tooltip / drill-through / pracovní).", "Check that it should be (tooltip / drill-through / work page)."), mista=((s.nazev, ""),))
             for s in p.stranky if s.skryta]
 
 

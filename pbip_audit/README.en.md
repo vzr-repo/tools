@@ -51,6 +51,7 @@ a copy with roles) and on synthetic tests. Tests: `python -m pytest pbip_audit/t
 | `dax.py` | static DAX analysis (function calls, arguments) and mechanical rewrites for checks D… | – |
 | `vykon.py` | performance checks (P…, D14, D16, M25–M27, R15) and the generator of `runtime_checks_<name>.dax` | – |
 | `html_report.py` | graphical HTML report (called by `audit.py --html`) | – |
+| `planek.py` | page map with findings for the HTML report | – |
 
 Run the commands below from the folder **above** `pbip_audit` (repo root / unzipped zip). If you are already inside
 `pbip_audit`, drop the `pbip_audit/` prefix – i.e. `python audit.py …`.
@@ -261,9 +262,14 @@ fact), Q03 old vs proposed measure for rewrites to verify (split the way the vis
 
 `audit_<name>.html` is a single file with no external resources (open it in a browser, e-mail it, print to PDF):
 status metrics, AI score per component, findings by area and severity (filters and search), a recommendation for each
-group, DAX before / after and **Next steps** – an order of work derived by rules from the findings (errors → model
+group, a page map, DAX before / after and **Next steps** – an order of work derived by rules from the findings (errors → model
 warnings → RLS → DAX → performance → weakest AI score components → report → re-run with `--baseline`). Light and dark mode follow
 the system. The report is in English with `--lang en`, otherwise in Czech.
+
+The **page map** draws every page as rectangles of its visuals at their real positions, with a number, name, ID and the
+colour of the most severe finding. Below it is a table with the name, type, full ID and findings; clicking a visual shows its
+row and vice versa, and findings in the list have an "on the map" link. Hidden visuals are switched on with a button. It is
+drawn from positions in the project, so it contains no data or images, only names.
 
 The one thing Python can't write meaningfully is the **narrative summary for the client** (what the numbers mean for
 their reporting). Without it the HTML shows a ready-made AI prompt; add the AI's text (or your own, Markdown) with
