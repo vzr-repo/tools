@@ -125,7 +125,7 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | M03 | AI | tables without a description |
 | M04 | model | numeric measures without a format string |
 | M05 | AI / model | unused fields (no visual, measure, relationship or sort-by) – candidates for hiding |
-| M06 | AI | visible technical columns (keys, codes, sort helpers) |
+| M06 | AI | visible technical columns (keys, codes, sort helpers), matched on whole words of the name |
 | M07 | model | auto date/time enabled (LocalDateTable) |
 | M08 | model | bidirectional and inactive relationships |
 | M09 | AI | technical names (underscores, camelCase) of columns, tables (tbl_, Dim/Fact) and measures (abbreviations like AOV) |
@@ -134,8 +134,8 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | M12 | AI | no table is marked as a date table (dataCategory Time) |
 | M13 | AI | generic and versioned names (Measure 23, Col1, _FINAL, v2, _old …) of measures, columns and tables |
 | M14 | AI | a table with 8+ measures, most of them outside display folders |
-| M15 | model | table without any relationship (orphan dimension); DAX parameter tables (GENERATESERIES, DATATABLE) info only |
-| M16 | model | percentage measures (%, perc, pct …) without a % format – shows 0.42 instead of 42 % |
+| M15 | model | table without any relationship (orphan dimension); DAX parameter tables (GENERATESERIES, DATATABLE) and tables read by a measure or shown in their own visual are info only |
+| M16 | model | percentage measures (%, perc, pct …) without a % format – shows 0.42 instead of 42 %; skips text measures and values already on a 0–100 scale |
 | M17 | model | duplicate measures (same DAX ignoring whitespace) and measures that only wrap another measure |
 | M18 | model | many-to-many relationships |
 | M19 | model | calculated columns on a fact table |
@@ -160,7 +160,7 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | R11 | report | visuals reference a non-existent field (the visual shows an error); report-level measures are recognised |
 | R12 | report | report without a custom theme |
 | R13 | report | orphaned formatting (colour for a value of a deleted field) – harmless, just clutter |
-| R14 | report | slicer on a table without an active relationship (the selection filters nothing); info only when measures read the table |
+| R14 | report | slicer on a table without an active relationship (the selection filters nothing); info only when measures read the table; a slicer for a visual on the same table is not reported |
 | S01 | RLS | role filter / OLS references a non-existent table or column |
 | S02 | RLS | **the role filter never reaches a data table** – users of the role see the whole table; the reason is given per table (no relationship / against the filter direction / inactive relationship) |
 | S03 | RLS | relationship applies the security filter in both directions (securityFilteringBehavior) |

@@ -65,14 +65,14 @@ VAHY_AI = {"popisy měr": 0.25, "popisy viditelných sloupců": 0.20, "popisy ta
 def skore_ai(p: Projekt) -> dict:
     """Skóre 0–100 (vážený průměr složek v VAHY_AI): popisy, skrytý technický šum, srozumitelné názvy tabulek / měr /
     sloupců, míry ve složkách (u tabulek s 8+ měrami) a označená tabulka kalendáře."""
-    from kontroly import GENERICKE, SYSTEMOVE, TECHNICKA_TABULKA, TECHNICKE
+    from kontroly import GENERICKE, SYSTEMOVE, TECHNICKA_TABULKA, je_technicky
 
     def podil(cast, celek):
         return round(100 * cast / celek) if celek else 100
     viditelne = [s for s in p.sloupce if not s.skryty]
     miry = [m for m in p.miry if not m.skryta]
     tabulky = [t for t in p.tabulky if not t.skryta and not t.nazev.startswith(SYSTEMOVE)]
-    tech = [s for s in p.sloupce if TECHNICKE.search(s.nazev)]
+    tech = [s for s in p.sloupce if je_technicky(s.nazev)]
     nazvy = [t.nazev for t in tabulky if not t.vypoctova_skupina] + [m.nazev for m in miry] + [s.nazev for s in viditelne]
     spatne = sum(1 for t in tabulky if not t.vypoctova_skupina and (TECHNICKA_TABULKA.search(t.nazev) or GENERICKE.search(t.nazev))) + \
         sum(1 for n in [m.nazev for m in miry] + [s.nazev for s in viditelne] if GENERICKE.search(n) or "_" in n)

@@ -190,7 +190,7 @@ JS = """
 function apply(){document.querySelectorAll('[data-u]').forEach(el=>{const ok=(!st.u.size||st.u.has(el.dataset.u))&&
 (!st.o.size||st.o.has(el.dataset.o))&&(!st.q||el.textContent.toLowerCase().includes(st.q));el.classList.toggle('hidden',!ok)});
 document.querySelectorAll('section[data-sev]').forEach(s=>{s.classList.toggle('hidden',!s.querySelector('[data-u]:not(.hidden)'))})}
-document.querySelectorAll('.chip').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.k,v=b.dataset.v,set=st[k];
+document.querySelectorAll('.chip[data-k]').forEach(b=>b.addEventListener('click',()=>{const k=b.dataset.k,v=b.dataset.v,set=st[k];
 if(set.has(v)){set.delete(v);b.setAttribute('aria-pressed','false')}else{set.add(v);b.setAttribute('aria-pressed','true')}apply()}));
 const q=document.getElementById('q');if(q)q.addEventListener('input',()=>{st.q=q.value.trim().toLowerCase();apply()});
 document.querySelectorAll('[data-open]').forEach(a=>a.addEventListener('click',()=>{const d=document.getElementById(a.dataset.open);if(d)d.open=true}));})();

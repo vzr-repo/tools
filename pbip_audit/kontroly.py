@@ -66,7 +66,10 @@ DATOVE_VIZUALY = {"barChart", "clusteredBarChart", "columnChart", "clusteredColu
                   "donutChart", "tableEx", "pivotTable", "map", "azureMap", "filledMap", "scatterChart", "funnel", "waterfallChart",
                   "lineClusteredColumnComboChart", "lineStackedColumnComboChart", "hundredPercentStackedBarChart",
                   "hundredPercentStackedColumnChart", "ribbonChart", "treemap", "gauge", "kpi", "decompositionTreeVisual"}
-TECHNICKE = re.compile(r"(^id$|id$|key$|^kod|kod$|poradi|sort|^_|guid|lineage)", re.I)
+SLOVA = re.compile(r"[A-ZÀ-Ž]+(?![a-zß-ž])|[A-ZÀ-Ž]?[a-zß-ž]+|\d+")             # „RokOd“ -> Rok, Od; „ProductKey“ -> Product, Key
+KLICE = {"id", "key", "kod", "guid", "lineage", "sort"}
+KLIC_MALYMI = re.compile(r"(id|key|kod)$")                                     # „customerid“ bez oddělovače
+NE_KLIC = re.compile(r"(paid|valid|bid|grid|hybrid|android|monkey|turkey|hockey)$")
 GENERICKE = re.compile(r"^(measure|míra|mira|column|sloupec|col|field|pole|table|tabulka|query|dotaz)[ _]?\d*$"
                        r"|([ _-](final|v\d+|old|new|copy|kopie|test|tmp|temp|bak|backup)|\d{4})$", re.I)
 TECHNICKA_TABULKA = re.compile(r"^(tbl|dim|fact|fct|stg|vw|v|d|f)[_ ]|^(Dim|Fact)[A-Z]|_", re.I)
@@ -74,6 +77,88 @@ NE_CISLO = re.compile(r"colou?r|barva|symbol|icon|ikona|\btext\b|txt|label|popis
 CAS_AKTUALIZACE = re.compile(r"refresh|aktualizac|last.?update|updated", re.I)
 PROCENTA = re.compile(r"%|perc|pct|procent|podíl|podil|\bratio\b", re.I)
 SYSTEMOVE = ("LocalDateTable", "DateTableTemplate")
+
+
+def je_technicky(nazev: str) -> bool:
+    """Klíč, kód nebo pomocné pořadí podle celých slov názvu. „RokOd“ ani „Paid“ klíč není, „PoradiNaListine“ je údaj."""
+    slova = [x.lower() for x in SLOVA.findall(nazev)]
+    if not slova or nazev.startswith("_"):
+        return nazev.startswith("_")
+    if slova[-1] in KLICE or slova[-1] == "poradi" or slova[0] == "kod" or {"sort", "guid", "lineage"} & set(slova):
+        return True
+    return nazev in (nazev.lower(), nazev.upper()) and bool(KLIC_MALYMI.search(slova[-1])) and not NE_KLIC.search(slova[-1])
+
+
+VRACI_TEXT = {"FORMAT", "CONCATENATEX", "CONCATENATE", "SUBSTITUTE", "REPLACE", "LEFT", "RIGHT", "MID", "UPPER", "LOWER", "TRIM", "REPT",
+              "UNICHAR", "COMBINEVALUES", "USERPRINCIPALNAME", "USERNAME", "SELECTEDMEASURENAME"}
+PREDA_TYP = {"CALCULATE", "SELECTEDVALUE", "MIN", "MAX", "VALUES", "DISTINCT", "FIRSTNONBLANK", "LASTNONBLANK", "MINX", "MAXX"}
+
+
+def vraci_text(p: Projekt, dax: str, videt: frozenset = frozenset()) -> bool:
+    """Vrací výraz text? Sleduje větve IF / SWITCH, proměnné, odkazy na míry a typ sloupce. Když si není jistá, vrátí False."""
+    typy = {(s.tabulka, s.nazev): (getattr(s, "typ", "") or "").lower() for s in getattr(p, "sloupce", [])}
+    miry = {m.nazev: m.dax for m in getattr(p, "miry", [])}
+
+    def text(v: str, pr: dict, videt: frozenset) -> bool:
+        v = v.strip()
+        vnitrni = daxlib.promenne(v)
+        if vnitrni:
+            pr = {**pr, **{x.nazev.upper(): v[x.zacatek:x.konec] for x in vnitrni}}
+            v = daxlib.vysledek(v)
+        while v.startswith("(") and daxlib._zavorka(daxlib.maska(v), 0) == len(v) - 1:
+            v = v[1:-1].strip()
+        ops = daxlib.operatory_nahore(v)
+        if ops:
+            return "&" in ops and not daxlib.je_porovnani(v)
+        if v.startswith('"'):
+            return True
+        if v.upper() in pr and ("var", v.upper()) not in videt:
+            return text(pr[v.upper()], pr, videt | {("var", v.upper())})
+        if (m := daxlib.holy_odkaz(v)) is not None:
+            return m in miry and m not in videt and text(miry[m], {}, videt | {m})
+        if (s := daxlib.sloupec_odkaz(v)) is not None:
+            return typy.get(s) == "string"
+        vv = daxlib.volani(v)
+        if not vv or not daxlib.je_cele(v, vv[0]):
+            return False
+        f, a = vv[0].nazev, vv[0].argumenty
+        if f in VRACI_TEXT:
+            return True
+        if f == "IF":
+            return any(text(x, pr, videt) for x in a[1:3])
+        if f == "SWITCH":
+            return any(text(x, pr, videt) for x in a[2::2] + (a[-1:] if len(a) > 3 and len(a) % 2 == 0 else []))
+        if f in ("COALESCE", "IFERROR"):
+            return any(text(x, pr, videt) for x in a)
+        if f in PREDA_TYP and a:
+            return text(a[1] if f in ("MINX", "MAXX") and len(a) > 1 else a[0], pr, videt)
+        return False
+    return text(dax, {}, videt)
+
+
+def _v_procentech(p: Projekt) -> set[str]:
+    """Míry, ke kterým jiná míra jen připojí „ %“ ( FORMAT ( [M], "0.0" ) & " %" ) – hodnota už je 0–100, ne podíl."""
+    out = set()
+    for m in p.miry:
+        pr = {x.nazev.upper(): m.dax[x.zacatek:x.konec] for x in daxlib.promenne(m.dax)}
+        for v in daxlib.volani(m.dax, {"FORMAT"}):
+            if len(v.argumenty) > 1 and "%" not in v.argumenty[1] and re.match(r'\s*&\s*"\s*%', m.dax[v.konec:]):
+                o = daxlib.holy_odkaz(pr.get(v.argumenty[0].upper(), v.argumenty[0]))
+                if o:
+                    out.add(o)
+    return out
+
+
+def _jen_sama(p: Projekt, t: str) -> bool:
+    """Tabulku bez vztahu čte míra, nebo ji ukazuje vizuál složený jen z ní – odpojená je nejspíš záměrně."""
+    miry = p.miry + p.miry_reportu
+    if any(x == t for m in miry for x, _ in dax_odkazy(m.dax)[1]):
+        return True
+    nazvy_mer = {(m.tabulka, m.nazev) for m in miry}
+    for v in p.vizualy:
+        if v.typ != "slicer" and (pole := v.pole(bez_selektoru=True) - nazvy_mer) and {x for x, _ in pole} == {t}:
+            return True
+    return False
 
 
 def _datove_tabulky(p: Projekt):
@@ -166,7 +251,7 @@ def miry_bez_formatu(p: Projekt):
         # textové míry (titulky, popisky, barvy) formát nepotřebují
         textova = bool(re.search(r'"[^"]*"\s*&|&\s*"|FORMAT\s*\(|CONCATENATEX|^\s*SELECTEDVALUE|"#[0-9A-Fa-f]{6}"', m.dax, re.I)) \
             or re.match(r"(Titulek|Popis|Barva|Text|Vybran)", m.nazev, re.I)
-        if not m.format and not textova and not _procentni(m):
+        if not m.format and not textova and not _procentni(m) and not vraci_text(p, m.dax):
             out.append(Nalez("M04", "info", "model", f"{m.tabulka}{m.plny}", L("Míra nemá formát čísla.", "Measure has no format string."),
                              L("Nastav formát (#,0 / 0.0 % / měna), jinak se čísla zobrazují nekonzistentně.",
                                "Set a format (#,0 / 0.0 % / currency), otherwise numbers display inconsistently.")))
@@ -208,7 +293,7 @@ def technicke_sloupce_viditelne(p: Projekt):
     return [Nalez("M06", "varovani", "ai", s.plny, L("Technický sloupec (klíč / kód / pořadí) je viditelný.", "Technical column (key / code / sort order) is visible."),
                   L("Skryj klíče a řadicí sloupce – v seznamu polí i pro AI jsou to šum.",
                     "Hide keys and sort columns – they are noise in the field list and for AI."))
-            for s in p.sloupce if not s.skryty and TECHNICKE.search(s.nazev)]
+            for s in p.sloupce if not s.skryty and je_technicky(s.nazev)]
 
 
 @kontrola
@@ -359,7 +444,11 @@ def tabulky_bez_vztahu(p: Projekt):
             continue
         # parametry „co kdyby“ a výběrové tabulky bývají DAX (DATATABLE, GENERATESERIES, { … }) – ty jsou odpojené záměrně
         parametr = bool(re.match(r"\s*(DATATABLE|GENERATESERIES|\{|SELECTCOLUMNS\s*\(\s*\{)", t.m_vyraz, re.I))
-        if not parametr and not CAS_AKTUALIZACE.search(t.nazev):
+        if not parametr and not CAS_AKTUALIZACE.search(t.nazev) and _jen_sama(p, t.nazev):
+            out.append(Nalez("M15", "info", "model", t.nazev, L("Tabulka bez vztahu, report ji ale používá.", "Table without a relationship, but the report uses it."),
+                             L("Ověř, že je odpojená záměrně: slicery z jiných tabulek ji nefiltrují, pokud to neřeší míra.",
+                               "Check that it is disconnected on purpose: slicers on other tables don't filter it unless a measure does.")))
+        elif not parametr and not CAS_AKTUALIZACE.search(t.nazev):
             out.append(Nalez("M15", "varovani", "model", t.nazev, L("Tabulka nemá žádný vztah (osiřelá dimenze).", "Table has no relationship (orphaned dimension)."),
                              L("Výběr v ní nic nefiltruje – připoj ji vztahem, nebo ji smaž. AI ji jinak nabídne jako platnou dimenzi.",
                                "Selecting from it filters nothing – connect it with a relationship or delete it. Otherwise AI offers it as a valid dimension.")))
@@ -372,12 +461,13 @@ def tabulky_bez_vztahu(p: Projekt):
 
 @kontrola
 def procentni_miry(p: Projekt):
+    hotova = _v_procentech(p)
     return [Nalez("M16", "varovani", "model", f"{m.tabulka}{m.plny}",
                   L(f"Procentní míra má formát „{m.format or 'žádný'}“ – místo 42 % zobrazí {'0,42' if not m.format or '.' in m.format else '0'}.",
                     f"Percentage measure has format \"{m.format or 'none'}\" – shows {'0.42' if not m.format or '.' in m.format else '0'} instead of 42 %."),
                   L("Nastav formát 0.0 % (Copilot i uživatel jinak čtou podíl jako číslo).",
                     "Set format 0.0 % (otherwise Copilot and users read the ratio as a plain number)."))
-            for m in p.miry if _procentni(m) and "%" not in m.format and not m.skryta]
+            for m in p.miry if _procentni(m) and "%" not in m.format and not m.skryta and m.nazev not in hotova and not vraci_text(p, m.dax)]
 
 
 @kontrola
@@ -390,6 +480,16 @@ def duplicitni_miry(p: Projekt):
             podle.setdefault(norm(m.dax), []).append(m)
     for skupina in podle.values():
         if len(skupina) > 1:
+            pole = {(m.tabulka, m.nazev) for m in skupina}
+            spolu = next((v for v in getattr(p, "vizualy", []) if pole <= v.pole(bez_selektoru=True)), None)
+            if spolu:                                                                # např. čára a neviditelný spodek pásma
+                out.append(Nalez("M17", "info", "model", ", ".join(f"{m.tabulka}{m.plny}" for m in skupina),
+                                 L(f"{len(skupina)} míry se stejným DAX, obě v jednom vizuálu ({p.kde(spolu)}).".replace("obě", "obě" if len(skupina) == 2 else "všechny"),
+                                   f"{len(skupina)} measures with identical DAX, used together in one visual ({p.kde(spolu)})."),
+                                 L("Nejspíš záměr (pásmo nebo dvojí formát v grafu). Pomocnou míru skryj a ať jen odkazuje na tu hlavní.",
+                                   "Probably intended (a band or two formats in one chart). Hide the helper and let it just reference the main measure."),
+                                 mista=((spolu.stranka, spolu.nazev),)))
+                continue
             out.append(Nalez("M17", "varovani", "model", ", ".join(f"{m.tabulka}{m.plny}" for m in skupina),
                              L(f"{len(skupina)} míry počítají totéž (stejný DAX).", f"{len(skupina)} measures calculate the same thing (identical DAX)."),
                              L("Nech jednu, ostatní smaž – dvě míry se stejným významem matou lidi i AI („která je ta správná?“).",
@@ -760,11 +860,15 @@ def vykon_stranky(p: Projekt):
 
 
 def _literaly(uzel):
-    """Textové a datové literály filtru bez uvozovek; pole z parametru polí zůstane celé: 'Tabulka'[Pole]."""
+    """Literály filtru čitelně: text a datum bez uvozovek, číslo bez přípony typu; pole z parametru polí zůstane celé: 'Tabulka'[Pole]."""
     if isinstance(uzel, dict):
         h = uzel.get("Literal", {}).get("Value") if isinstance(uzel.get("Literal"), dict) else None
         if isinstance(h, str) and (m := re.fullmatch(r"(?:datetime)?'(.*)'", h, re.S)):
             yield m[1].replace("''", "'")
+        elif isinstance(h, str) and (m := re.fullmatch(r"(-?\d+(?:\.\d+)?)[LDM]?", h)):
+            yield m[1]
+        elif h in ("true", "false"):
+            yield h
         for x in uzel.values():
             yield from _literaly(x)
     elif isinstance(uzel, list):
@@ -837,11 +941,13 @@ def slicer_bez_vztahu(p: Projekt):
     tabulky = {t.nazev: t for t in p.tabulky}
     miry = {(m.tabulka, m.nazev) for m in p.miry + p.miry_reportu}               # míra ve filtru sliceru není to, co slicer vybírá
     cte_mira = {t for m in p.miry + p.miry_reportu for t, _ in dax_odkazy(m.dax)[1]}  # odpojená tabulka, kterou čtou míry = nejspíš záměr
-    out = []
+    out, vlastni = [], {(v.stranka, t) for v in p.vizualy if v.typ != "slicer" for t, _ in v.pole(bez_selektoru=True) - miry}
     for v in p.vizualy:
         if v.typ != "slicer" or v.skryty:
             continue
         for t, c in sorted(v.pole(bez_selektoru=True) - miry):
+            if (v.stranka, t) in vlastni:                                            # filtruje vizuál nad stejnou tabulkou
+                continue
             if t in tabulky and t not in zapojene and "NAMEOF" not in tabulky[t].m_vyraz.upper():
                 out.append(Nalez("R14", "info" if t in cte_mira else "varovani", "report", p.kde(v), L(f"Slicer filtruje {t}[{c}], ale tabulka nemá aktivní vztah.", f"Slicer filters {t}[{c}], but the table has no active relationship."),
                                  L("Výběr nic nezmění (pokud ho nečte míra přes SELECTEDVALUE) – připoj tabulku vztahem.",
