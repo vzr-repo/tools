@@ -257,3 +257,13 @@ def test_vystupy(tmp_path, monkeypatch, lang):
     for blok in dotazy.split("\n\n\n"):
         m = daxlib.maska(blok)
         assert m.count("(") == m.count(")") and m.count("{") == m.count("}")
+
+
+def test_filtr_pres_miru_je_jeden_nalez(tmp_path):
+    def slicer():
+        v = vizual("slicer", [sloupec("Dim_Org", "Org")])
+        v["filterConfig"] = {"filters": [mira_ref("A") | {"filter": {"Where": []}}]}
+        return v
+    n1, = [n for n in spust(projekt(tmp_path / "a", {"A": "1"}, vizualy=[slicer(), slicer()])) if n.kod == "P14"]
+    n2, = [n for n in spust(projekt(tmp_path / "b", {"A": "1"}, vizualy=[slicer()])) if n.kod == "P14"]
+    assert "[A]" in n1.objekt and len(n1.mista) == 2 and "2 vizuálů" in n1.popis and n1.id == n2.id

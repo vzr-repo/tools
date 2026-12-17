@@ -474,7 +474,7 @@ def _filtry(v) -> list[dict]:
 def vykon_vizualu(p: Projekt):
     r, mez, out = rozbor(p), prahy(p), []
     sloupce = {(s.tabulka, s.nazev) for s in p.sloupce}
-    pomale = defaultdict(set)
+    pomale, filtry = defaultdict(set), defaultdict(list)
     for n in vykon_mer(p) if p.miry else []:
         if n.kod in POMALE:
             pomale[n.objekt].add(n.kod)
@@ -497,9 +497,18 @@ def vykon_vizualu(p: Projekt):
         if vis.get("showAllRoles") or any(isinstance(x, dict) and x.get("showAll") is True for x in stavy.values()):
             out.append(_nalez("P13", "varovani", "vykon", kde, L("Vizuál zobrazuje položky bez dat.", "The visual shows items with no data."), mista=misto))
         filtrovane = sorted({(x.get("field") or x.get("expression") or {}).get("Measure", {}).get("Property", "") for x in _filtry(v) if x.get("filter")} - {""})
-        if filtrovane:
-            s = ", ".join(f"[{x}]" for x in filtrovane)
-            out.append(_nalez("P14", "varovani", "vykon", kde, L(f"Aktivní filtr vizuálu přes míru {s}.", f"Active visual filter on measure {s}."), mista=misto))
+        for x in filtrovane:
+            filtry[x].append(v)
+    # jedna míra ve filtru = jedna příčina, i když je v desítkách slicerů
+    tabulka_miry = {m.nazev: m.tabulka for m in p.miry + p.miry_reportu}
+    for mira, vizualy in filtry.items():
+        stranky = Counter((st.zobrazeny.strip(), st.skryta) for v in vizualy if (st := p.stranka(v.stranka)))
+        skryte = sum(k for (_, skryta), k in stranky.items() if skryta)
+        kde_cs = ", ".join(f"{s} ({k})" for (s, _), k in stranky.items())
+        out.append(_nalez("P14", "varovani", "vykon", f"{tabulka_miry.get(mira, '')}[{mira}]",
+                          L(f"Míra je aktivním filtrem {len(vizualy)} vizuálů" + (f", z toho {skryte} na skrytých stránkách" if skryte else "") + f": {kde_cs}.",
+                            f"The measure is an active filter of {len(vizualy)} visuals" + (f", {skryte} of them on hidden pages" if skryte else "") + f": {kde_cs}."),
+                          mista=tuple((v.stranka, v.nazev) for v in vizualy), klic="filtr vizuálu přes míru"))
     for st in p.stranky:
         objekty = [v for v in p.vizualy if v.stranka == st.nazev and not v.skryty and "visualGroup" not in v.data]
         if len(objekty) > mez["objekty"]:
@@ -512,7 +521,10 @@ def rezimy(p: Projekt) -> str:
     """Přehled storage mode pro úvod reportu: „import 8 · directQuery 2“ (bez počítaných tabulek a výpočtových skupin)."""
     c = Counter(t.rezim or L("výchozí", "default") for t in p.tabulky
                 if t.druh not in ("calculated", "calculationGroup", "") and not t.nazev.startswith(SYSTEMOVE))
-    return " · ".join(f"{k} {n}" for k, n in c.most_common())
+    def ktere(rezim):                                                           # u smíšeného modelu vypsat těch pár výjimek
+        tt = [t.nazev for t in p.tabulky if t.rezim == rezim and t.druh not in ("calculated", "calculationGroup", "")]
+        return f" ({', '.join(tt)})" if len(c) > 1 and str(rezim).lower() != "import" and len(tt) <= 3 else ""
+    return " · ".join(f"{k} {n}{ktere(k)}" for k, n in c.most_common())
 
 
 # ------------------------------------------------------------------ dotazy nad daty (audit je jen generuje)

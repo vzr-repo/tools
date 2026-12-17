@@ -28,7 +28,7 @@ SKORE_POPIS = LDict({"popisy měr": ("Míry s popisem", "Measures with a descrip
 SKORE_KROK = LDict({  # složka skóre -> co udělat
     "popisy měr": ("Doplň popisy měr – `oprav.py --sablona`, popisy navrhni s AI nad `model_<název>.md` (ai_dokumentace.py).",
                    "Add measure descriptions – `oprav.py --template`, draft them with AI over `model_<name>.md` (ai_dokumentace.py)."),
-    "popisy viditelných sloupců": ("Popiš viditelné sloupce, nebo je skryj (M02, M05).", "Describe visible columns, or hide them (M02, M05)."),
+    "popisy viditelných sloupců": ("Nejdřív skryj sloupce, které report nepoužívá (M05), popiš až zbytek (M02).", "First hide the columns the report doesn't use (M05), then describe the rest (M02)."),
     "popisy tabulek": ("Popiš tabulky: zrnitost (1 řádek = …) a zdroj (M03).", "Describe tables: grain (1 row = …) and source (M03)."),
     "skryté technické sloupce": ("Skryj klíče, kódy a řadicí sloupce (M06) – `oprav.py --sablona` je předvyplní.",
                                  "Hide keys, codes and sort columns (M06) – `oprav.py --template` pre-fills them."),
