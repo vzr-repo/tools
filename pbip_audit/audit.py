@@ -10,6 +10,7 @@ stabilním id), dax_<nazev>.md (navržené přepisy měr před / po, jsou-li), r
 k ručnímu spuštění v DAX Studiu) a s --html grafický audit_<nazev>.html.
 --html       samostatný HTML report (metriky, nálezy podle závažnosti a oblasti, doporučení, Jak pokračovat).
 --shrnuti    text (Markdown) slovního shrnutí do HTML – typicky od AI; bez něj je v HTML hotový prompt.
+--motiv      vanoce = HTML report ve vánočním vzhledu (obsah je stejný); zapne i --html.
 
 --nastaveni  JSON klienta: glosář termínů (M23), rodiny měr (M24), prahy kontrol rychlosti a výjimky (potlačené nálezy s důvodem) – viz
              nastaveni_priklad.json.
@@ -190,6 +191,8 @@ def dax_navrhy(p: Projekt, nalezy) -> list[dict]:
 
 def dax_md(p: Projekt, navrhy: list[dict]) -> list[str]:
     md = [L(f"# Návrhy úprav DAX – {p.nazev}", f"# Proposed DAX changes – {p.nazev}"), "",
+          L("Nástroj: pbip_audit (github.com/vzr-repo/tools) · autor: Jakub Vozar (jakubvozar.cz)",
+            "Tool: pbip_audit (github.com/vzr-repo/tools) · by Jakub Vozar (jakubvozar.cz)"), "",
           L("**Přesná úprava** dává stejný výsledek (refaktoring) – dá se převzít rovnou. **Úprava k ověření** mění chování "
             "(opravuje chybu nebo mění filtr) – před nasazením porovnej čísla v Desktopu. Zapsat do modelu jde přes "
             "`oprav.py --sablona` (řádky s akcí `dax`).",
@@ -233,6 +236,8 @@ def parser() -> argparse.ArgumentParser:
                                                                                    "also an inventory of all visuals visual_map_<name>.csv"))
     ap.add_argument(*jazyk.volby("--shrnuti", "--summary"), dest="shrnuti", metavar="MD", help=L("text shrnutí (např. od AI) do HTML reportu",
                                                                                      "summary text (e.g. from an AI) for the HTML report"))
+    ap.add_argument(*jazyk.volby("--motiv", "--theme"), dest="motiv", choices=["vanoce", "christmas"],
+                    help=L("vzhled HTML reportu: vanoce (obsah je stejný, zapne i --html)", "HTML report look: christmas (same content, turns on --html)"))
     ap.add_argument(*jazyk.volby("--nastaveni", "--settings"), dest="nastaveni", metavar="JSON", help=L("JSON klienta: terminy, rodiny, vyjimky", "client JSON: terms, families, exceptions"))
     ap.add_argument("--baseline", metavar="CSV", help=L("CSV z předchozího auditu – porovnat nové / vyřešené nálezy", "CSV of a previous audit – compare new / resolved findings"))
     ap.add_argument("--fail-on", choices=["nic", "chyba", "varovani", "none", "error", "warning"], default="nic",
@@ -295,8 +300,8 @@ def audituj(p: Projekt, a):
     sk = skore_ai(p)
     pocty = Counter(n.uroven for n in nalezy)
     md = [L(f"# Audit reportu {p.nazev}", f"# Report audit {p.nazev}"), "",
-          L(f"Datum: {date.today():%d. %m. %Y} · nástroj: pbip_audit (github.com/vzr-repo/tools)",
-            f"Date: {date.today():%Y-%m-%d} · tool: pbip_audit (github.com/vzr-repo/tools)"), "",
+          L(f"Datum: {date.today():%d. %m. %Y} · nástroj: pbip_audit (github.com/vzr-repo/tools) · autor: Jakub Vozar (jakubvozar.cz)",
+            f"Date: {date.today():%Y-%m-%d} · tool: pbip_audit (github.com/vzr-repo/tools) · by Jakub Vozar (jakubvozar.cz)"), "",
           L("## Souhrn", "## Summary"), "",
           L(f"- Formát: report {p.format_reportu}, model {p.format_modelu}", f"- Format: report {p.format_reportu}, model {p.format_modelu}"),
           L(f"- Stránky: {len(p.stranky)} · vizuály: {len(p.vizualy)} (skryté {sum(v.skryty for v in p.vizualy)}) · záložky: {len(p.zalozky)}",
@@ -372,10 +377,14 @@ def audituj(p: Projekt, a):
     if getattr(a, "visual_map", False):
         import visual_map
         print(f"-> {visual_map.export(p, out)}")
-    if getattr(a, "html", False):
+    if getattr(a, "html", False) or getattr(a, "motiv", None):
         from html_report import html_report
         shrnuti = Path(a.shrnuti).read_text(encoding="utf-8-sig") if getattr(a, "shrnuti", None) else ""
-        (out / f"audit_{p.nazev}.html").write_text(html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny, shrnuti), encoding="utf-8")
+        stranka = html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny, shrnuti)
+        if getattr(a, "motiv", None):
+            from vanoce import ozdob
+            stranka = ozdob(stranka)
+        (out / f"audit_{p.nazev}.html").write_text(stranka, encoding="utf-8")
         print(f"-> {out / f'audit_{p.nazev}.html'}")
     kod = 3 if problemy else exit_kod(pocty, getattr(a, "fail_on", "nic"))
     print(L(f"Audit {p.nazev}: {pocty['chyba']} chyb, {pocty['varovani']} varování, {pocty['info']} info; AI skóre {sk['skore']}/100"

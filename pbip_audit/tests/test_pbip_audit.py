@@ -1036,3 +1036,22 @@ def test_filtr_nalezu_se_nevesi_na_prepinac_skrytych():
     """Přepínač „Zobrazit skryté“ na plánku má třídu chip, ale žádné data-k – obsluha filtru na něm padala."""
     import html_report
     assert "'.chip[data-k]'" in html_report.JS and "'.chip')" not in html_report.JS
+
+
+@pytest.mark.parametrize("volby,prani", [(["--motiv", "vanoce"], "Klidné Vánoce"), (["--lang", "en", "--theme", "christmas"], "Merry Christmas")])
+def test_vanocni_motiv(tmp_path, volby, prani):
+    """Motiv mění jen vzhled: text, nálezy i skript zůstávají, bez přepínače v HTML nic vánočního není."""
+    import subprocess
+    koren, pbip = Path(__file__).resolve().parents[1], pbir_projekt(tmp_path)
+    def html(slozka, *v):
+        subprocess.run([sys.executable, str(koren / "audit.py"), str(pbip), "--vystup", str(tmp_path / slozka), *v], check=False, capture_output=True)
+        return next((tmp_path / slozka).glob("audit_*.html")).read_text(encoding="utf-8")
+    def text(h):
+        h = re.sub(r"<svg.*?</svg>|<style>.*?</style>|<p class='vn-prani'>.*?</p>", "", h, flags=re.S)
+        return re.sub(r"<div class='vn-snih'.*?</div>", "", h, flags=re.S).replace("<header class='vn'>", "<header>")
+    jazyk_ = volby[:2] if volby[0] == "--lang" else []
+    bezny, vanocni = html("a", "--html", *jazyk_), html("b", *volby)
+    assert prani in vanocni and "vn-" not in bezny
+    assert text(vanocni) == text(bezny)
+    assert "href='https://jakubvozar.cz'" in bezny and "href='https://github.com/vzr-repo/tools'" in bezny
+    assert not re.search(r"(src|href)=['\"]https?://(?!github|jakubvozar)", vanocni)
