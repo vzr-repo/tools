@@ -879,11 +879,14 @@ def test_visual_map(tmp_path, monkeypatch):
     assert len(r) == len(p.vizualy)
     a, graf, sk = r["a"], r["graf"], r["sk"]
     assert (a["VisualTitle"], a["TitleSource"], a["TitleShown"]) == ("Tržby; O'Neil", "literal", "")
-    assert (a["X"], a["Y"], a["ParentGroup"], a["VisualHidden"]) == ("110", "70", "sk", "True")
-    assert (graf["VisualTitle"], graf["TitleSource"], graf["TitleShown"]) == ("Prodej[Tržby]", "expression", "true")
+    assert (a["X"], a["PageX"], a["Y"], a["PageY"], a["ParentGroupID"]) == ("10", "110", "20", "70", "sk")
+    assert (a["VisualHidden"], a["HiddenByGroup"]) == ("False", "True")
+    assert (graf["VisualTitle"], graf["TitleSource"], graf["TitleShown"]) == ("[Dynamic expression]", "expression", "true")
+    assert json.loads(graf["TitleExpression"]) == sloupec_ref("Prodej", "Tržby", "Measure")
     assert (sk["VisualType"], sk["VisualDisplayName"], sk["MapNumber"]) == ("skupina", "sk", "")
     assert json.loads(a["ReferencedFields"]) == [{"Table": "Prodej", "Field": "Tržby"}]
-    assert json.loads(a["ProjectedFields"]) == {"format": "PBIR", "roles": {"Y": ["Prodej.Tržby"]}}
+    assert json.loads(a["ProjectedFields"]) == {"format": "PBIR", "roles": {"Y": [{"field": sloupec_ref("Prodej", "Tržby", "Measure")}]}}
+    assert json.loads(a["FieldsByRole"]) == {"Y": ["Prodej.Tržby"]} and sk["ProjectedFields"] == ""
     assert a["SourceFile"] == "Mini.Report/definition/pages/s1/visuals/a/visual.json"           # bez cesty na disku
     assert {n.objekt for n in spust(p) if n.kod == "R10"} <= {x["AuditObject"] for x in r.values()}
 

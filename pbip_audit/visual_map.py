@@ -5,7 +5,7 @@
 
 Výstup: visual_map_<nazev>.csv (oddělovač ;, UTF-8 s BOM – otevře se v Excelu). Názvy sloupců jsou v obou jazycích stejné,
 aby na ně šlo navázat v Power Query. AuditObject je umístění vizuálu zapsané jako v audit_<nazev>.csv, MapNumber je číslo
-na plánku stránek v HTML. Titulek z míry nebo výrazu se nevyhodnocuje, vypíše se jako výraz. Projekt se nemění.
+na plánku stránek v HTML, FieldsByRole skutečná pole podle rolí. Titulek z míry nebo výrazu se nevyhodnocuje, vypíše se jako výraz. Projekt se nemění.
 """
 from __future__ import annotations
 
@@ -25,17 +25,19 @@ POPIS_EN = """Inventory of all visuals of a report -> CSV: page, type, title, fi
 
 Output: visual_map_<name>.csv (; delimiter, UTF-8 with BOM – opens in Excel). Column names are the same in both languages so
 Power Query can rely on them. AuditObject is the location as written in audit_<name>.csv, MapNumber is the number on the page
-map in the HTML report. A title from a measure or expression is not evaluated, it is exported as the expression. The project
+map in the HTML report, FieldsByRole the actual fields by role. A title from a measure or expression is not evaluated, it is exported as the expression. The project
 is not changed.
 """
 
-SLOUPCE = ("PageName", "PageID", "PageHidden", "MapNumber", "VisualID", "VisualType", "VisualDisplayName", "VisualTitle", "TitleSource",
-           "TitleShown", "VisualHidden", "ParentGroup", "X", "Y", "Width", "Height", "ProjectedFields", "ReferencedFields", "SourceFile",
-           "AuditObject")
+# Na názvy, pořadí a obsah prvních 22 sloupců můžou navazovat dotazy – neměnit, nové přidávat na konec.
+SLOUPCE = ("ReportName", "PageOrder", "PageID", "PageName", "PageHidden", "VisualID", "VisualDisplayName", "VisualType", "VisualTitle",
+           "TitleSource", "TitleExpression", "TitleShown", "VisualHidden", "ParentGroupID", "ProjectedFields", "ReferencedFields",
+           "X", "Y", "Z", "Width", "Height", "SourceFile",
+           "AuditObject", "MapNumber", "PageX", "PageY", "HiddenByGroup", "FieldsByRole")
 
 
 def _js(x) -> str:
-    return json.dumps(x, ensure_ascii=False)
+    return json.dumps(x, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if x else ""
 
 
 def _literal(x: dict):
@@ -44,24 +46,31 @@ def _literal(x: dict):
     return h[1:-1].replace("''", "'") if isinstance(h, str) and len(h) > 1 and h[0] == h[-1] == "'" else h
 
 
-def _titulek(v) -> tuple[str, str, str]:
-    """(titulek, zdroj: literal / expression / prázdné, zobrazení: true / false / prázdné = podle theme)."""
-    text, zdroj, videt = "", "", ""
+def _titulek(v) -> tuple[str, str, str, str]:
+    """(titulek, zdroj: none / literal / expression / multiple, výraz jako JSON, zobrazení: true / false / prázdné = podle theme)."""
+    videt, texty = "", []
     for t in (v.data.get("visual", {}).get("visualContainerObjects") or {}).get("title") or []:
         vl = t.get("properties") or {}
-        if "show" in vl:
-            videt = str(_literal(vl["show"]) or "")
-        if "text" in vl and not zdroj:
-            h = _literal(vl["text"])
-            vyraz = vl["text"].get("expr") or {}
-            if h is not None:
-                text, zdroj = str(h), "literal"
-            elif "Measure" in vyraz:
-                m = vyraz["Measure"]
-                text, zdroj = f"{m.get('Expression', {}).get('SourceRef', {}).get('Entity', '')}[{m.get('Property', '')}]", "expression"
-            else:
-                text, zdroj = _js(vyraz), "expression"
-    return text, zdroj, videt
+        videt = str(_literal(vl.get("show")) or videt)
+        if (vl.get("text") or {}).get("expr"):
+            texty.append(vl["text"])
+    if not texty:
+        return "", "none", "", videt
+    if len(texty) > 1:
+        return "[Multiple title expressions]", "multiple", _js([x["expr"] for x in texty]), videt
+    h = _literal(texty[0])
+    return (str(h), "literal", "", videt) if h is not None else ("[Dynamic expression]", "expression", _js(texty[0]["expr"]), videt)
+
+
+def _projekce(v) -> str:
+    """Projekce tak, jak jsou v souboru (včetně queryRef a výrazů). Čitelná jména polí jsou ve FieldsByRole."""
+    vis = v.data.get("visual") or {}
+    stavy = (vis.get("query") or {}).get("queryState")
+    if isinstance(stavy, dict):
+        druh, role = "PBIR", {r: s["projections"] for r, s in stavy.items() if "projections" in (s or {})}
+    else:
+        druh, role = "legacy-queryRef", vis.get("projections")
+    return _js({"format": druh, "roles": role}) if role else ""
 
 
 def _role(v) -> dict[str, list[str]]:
@@ -84,30 +93,22 @@ def _role(v) -> dict[str, list[str]]:
 
 
 def radky(p):
-    """Jeden slovník na vizuál nebo skupinu, v pořadí stránek a čísel na plánku (skupiny na konci stránky)."""
+    """Jeden slovník na vizuál nebo skupinu. X a Y jsou jako v souboru (ve skupině relativní k ní), PageX a PageY na stránce."""
     from planek import klice
     klic = klice(p)
-
-    def poradi(v):
-        k = klic.get((v.stranka, v.nazev))
-        return (k is None, int(k.split("-")[1]) if k else 0, v.nazev)
-    for st in p.stranky:
-        for v in sorted((v for v in p.vizualy if v.stranka == st.nazev), key=poradi):
-            titulek, zdroj, videt = _titulek(v)
-            skupina = v.data.get("visualGroup") or {}
-            nadrazene = p.skupiny(v)
-            x, y, w, h = (round(q, 2) for q in p.pozice(v))
+    for cislo, st in enumerate(p.stranky, 1):
+        for v in sorted((v for v in p.vizualy if v.stranka == st.nazev), key=lambda v: v.nazev):
+            pos = v.data.get("position") or {}
+            px, py, *_ = p.pozice(v)
             soubor = Path(v.cesta or p.report_dir / "report.json")
-            k = klic.get((v.stranka, v.nazev))
             yield dict(zip(SLOUPCE, (
-                st.zobrazeny, st.nazev, st.skryta, k.split("-")[1] if k else "", v.data.get("name") or v.nazev, v.typ,
-                skupina.get("displayName") or (titulek if zdroj == "literal" and titulek else v.typ), titulek, zdroj, videt,
-                v.skryty or any(s.skryty for s in nadrazene),
-                (nadrazene[0].data.get("visualGroup") or {}).get("displayName") or nadrazene[0].nazev if nadrazene else "",
-                x, y, w, h, _js({"format": p.format_reportu, "roles": _role(v)}),
+                p.nazev, cislo, st.nazev, st.zobrazeny, st.skryta, v.nazev, (v.data.get("visualGroup") or {}).get("displayName", ""), v.typ,
+                *_titulek(v), v.skryty, v.data.get("parentGroupName", ""), _projekce(v),
                 _js([{"Table": t, "Field": c} for t, c in sorted(v.pole())]),
+                *(pos.get(k, "") for k in ("x", "y", "z", "width", "height")),
                 soubor.relative_to(p.report_dir.parent).as_posix(),             # bez cesty na disku – CSV se posílá dál
-                str(p.kde(v)))))
+                str(p.kde(v)), klic.get((v.stranka, v.nazev), "-").split("-")[1], round(px, 2), round(py, 2),
+                any(s.skryty for s in p.skupiny(v)), _js(_role(v))), strict=True))
 
 
 def export(p, slozka) -> Path:
