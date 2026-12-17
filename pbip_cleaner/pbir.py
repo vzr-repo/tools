@@ -11,7 +11,9 @@ leave half the files changed. Deleted folders and files are moved to <project>/_
 from __future__ import annotations
 
 import csv
+import io
 import json
+import locale
 import os
 import re
 import shutil
@@ -21,6 +23,8 @@ from pathlib import Path
 
 # Visual types that legitimately have no data fields.
 DECORATIVE = {"textbox", "image", "shape", "basicShape", "actionButton", "pageNavigator", "bookmarkNavigator"}
+# Visual types that take their content from elsewhere than field wells (Q&A, smart narrative, paginated report, scorecard).
+FIELDLESS = {"qnaVisual", "aiNarratives", "rdlVisual", "scorecard"}
 SLICERS = {"slicer", "listSlicer", "textSlicer", "advancedSlicerVisual"}
 FIELD_SELECTORS = ("metadata", "data")  # selectors that tie formatting to one field or data point
 DYNAMIC = "[dynamic]"  # shown instead of a text property bound to a measure / expression
@@ -136,15 +140,17 @@ class Report:
         order_file = self.pages_dir / "pages.json"
         order = read_json(order_file).get("pageOrder", []) if order_file.exists() else []
         position = {page_id: i for i, page_id in enumerate(order)}
-        dirs = sorted((p for p in self.pages_dir.iterdir() if p.is_dir()),
-                      key=lambda p: (position.get(p.name, len(order)), p.name))
         self.pages: list[Page] = []
         self.visuals: list[Visual] = []
-        for d in dirs:
+        for d in (p for p in self.pages_dir.iterdir() if p.is_dir()):
             page_file = d / "page.json"
             doc = JsonDoc(page_file) if page_file.exists() else None
-            page = Page(d.name, d, doc, (doc.data.get("displayName", "") if doc else "") or d.name)
-            self.pages.append(page)
+            # the ID is "name" in page.json: the folder may be renamed to something readable
+            page_id = (doc.data.get("name") if doc else None) or d.name
+            self.pages.append(Page(page_id, d, doc, (doc.data.get("displayName", "") if doc else "") or page_id))
+        self.pages.sort(key=lambda p: (position.get(p.id, len(order)), p.id))
+        for page in self.pages:
+            d = page.dir
             for vf in sorted(d.glob("visuals/*/visual.json")):
                 vdoc = JsonDoc(vf)
                 self.visuals.append(Visual(page, vdoc.data.get("name", vf.parent.name), vf.parent, vdoc))
@@ -339,10 +345,20 @@ def write_csv(path: Path, header, rows):
 
 
 def read_csv(path: Path) -> list[dict]:
-    text = Path(path).read_text(encoding="utf-8-sig")
+    """Rows of a CSV; line breaks inside quoted cells stay. Excel's plain "CSV" is ANSI, so that is accepted too."""
+    raw = Path(path).read_bytes()
+    try:
+        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        encoding = locale.getpreferredencoding(False)
+        if encoding.lower().replace("-", "") in ("utf8", "ascii", "ansi_x3.41968"):
+            encoding = "cp1250"
+        text = raw.decode(encoding, errors="replace")
+        print(f"POZOR: {path} neni v UTF-8, ctu ho jako {encoding}. Zkontroluj diakritiku ve vypisu, "
+              "nebo v Excelu uloz jako CSV UTF-8.")
     first = text.splitlines()[0] if text else ""
     delimiter = ";" if first.count(";") >= first.count(",") else ","
-    return list(csv.DictReader(text.splitlines(), delimiter=delimiter))
+    return list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delimiter))
 
 
 # ---------------------------------------------------------------- field references

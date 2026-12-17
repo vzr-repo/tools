@@ -38,6 +38,8 @@ python cleaner.py cleanup "C:\PowerBI\Sales\Sales.pbip" --delete hidden,empty --
 - Mappings use DAX syntax: `Table[Field]` for a column or measure, `Table` for a whole table. Write a field's target with the final table name.
 - Entries the report does not use are reported as `POZOR` (warning).
 - Report-level measures (`reportExtensions.json`) are updated too: table, name, DAX and stored references. Every changed expression is printed before / after. Strings, comments and variables stay. A reference without a table (`[Field]`) is renamed only for measures; if it could be a column, it stays and you get a `POZOR` line.
+- Visual calculations refer to a field by the name shown in the visual. When a rename changes it, their expression is updated and printed before / after.
+- A filter loses its reference to a table it no longer takes anything from.
 - Hierarchies and hierarchy levels are renamed only through a table rename.
 - `fields` shows which fields the report uses. pbip_audit finds references that no longer exist in the model.
 
@@ -49,6 +51,8 @@ python cleaner.py cleanup "C:\PowerBI\Sales\Sales.pbip" --delete hidden,empty --
 
 It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not unique, it skips the visual and says why.
 
+**snap.** Aligns positions and sizes to `--grid` (default 8 px) and lists visuals that newly overlap (`POZOR`). Try a smaller grid then.
+
 **theme-reset.** Removes literal colors (`#RRGGBB`) and font properties (`fontFamily`, `fontSize`, `textSize`).
 - Theme colors, measure-driven conditional formatting and field-bound formatting stay.
 - `--field-bound` removes field-bound formatting too, and `--page-format` also clears page backgrounds.
@@ -58,7 +62,8 @@ It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not uni
 **texts-export / texts-import.** The CSV uses `;` and UTF-8 with BOM, so it opens correctly in Excel.
 - Only cells that differ from the report are written. An empty cell deletes the text.
 - `[dynamic]` marks a measure-driven text, which stays until you overwrite it.
-- Title visibility is not changed.
+- Title visibility is not changed. Line breaks inside a text stay.
+- A CSV that Excel saved without UTF-8 is read too, with a warning, because such a save can lose some characters.
 
 **sync-slicers.** Slicers on the same field (at least 2, `--min`) get one sync group.
 - If one is already in a group, the others join it. Fields whose slicers are in different groups are skipped.
@@ -67,7 +72,8 @@ It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not uni
 
 **cleanup.** Categories `hidden`, `empty`, `groups`, `bookmarks`, `pages`, `customvisuals`, `measures`; `--delete all` turns on all of them.
 - Without `--delete` the command only lists findings.
-- A hidden visual that a bookmark references, and a hidden slicer (it filters the page), are always kept.
+- A hidden visual that a bookmark references, and a hidden slicer (it filters the page), are always kept. Only their count is printed, `--show-kept` lists them.
+- `empty` skips text boxes, images, shapes, buttons, Q&A, smart narrative, paginated reports and scorecards. Custom visuals without fields are only listed, because some do not need any.
 - `bookmarks`: a bookmark on a missing page is deleted together with its entry in `bookmarks.json`. In other bookmarks only the references to missing pages, visuals and groups are removed.
 - `pages`: pages without a single visual and orphaned page folders. Kept: a page that a button, tooltip or bookmark leads to, a page with a background image, and the last page of the report. A page emptied by this very run is offered next time.
 - `customvisuals`: AppSource visuals registered in `report.json` that no visual uses. Organizational ones are only listed.

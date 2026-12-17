@@ -1,5 +1,6 @@
 """Tests of pbip_cleaner on a small synthetic PBIR report created in tmp_path."""
 import json
+import locale
 import re
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from cleaner import main  # noqa: E402
+from cleaner import Remapper, main  # noqa: E402
 from pbir import rewrite_dax  # noqa: E402
 
 SCH = "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json"
@@ -132,7 +133,7 @@ def test_remap_field_move_and_table_rename(rep, capsys):
     frm = {e["Name"]: e["Entity"] for e in f["filter"]["From"]}
     cond = f["filter"]["Where"][0]["Condition"]["In"]["Expressions"][0]["Column"]
     assert frm[cond["Expression"]["SourceRef"]["Source"]] == "Geo" and cond["Property"] == "Area"
-    assert frm["s"] == "Prodej"
+    assert "s" not in frm  # nothing uses the old alias any more
     assert b"\r\n" in (rep / "Sales.Report/definition/pages/p1/visuals/sl1/visual.json").read_bytes()
 
 
@@ -382,3 +383,99 @@ def test_cleanup_custom_visuals(rep, capsys):
     d = jload(f)
     assert d["publicCustomVisuals"] == ["used1"] and len(d["organizationCustomVisuals"]) == 1 and "filterConfig" in d
     assert "org1" in capsys.readouterr().out
+
+
+def test_remap_keeps_source_that_is_still_used():
+    both = {"From": [{"Name": "s", "Entity": "Sales", "Type": 0}],
+            "Where": [{"Column": {"Expression": {"SourceRef": {"Source": "s"}}, "Property": p}} for p in ("Region", "Product")]}
+    data = {"filter": both}
+    Remapper({"Sales": "Prodej"}, {("Sales", "Region"): ("Geo", "Area")}).apply(data)
+    frm = {e["Name"]: e["Entity"] for e in both["From"]}
+    used = [(frm[w["Column"]["Expression"]["SourceRef"]["Source"]], w["Column"]["Property"]) for w in both["Where"]]
+    assert used == [("Geo", "Area"), ("Prodej", "Product")] and len(frm) == 2
+
+
+def test_remap_visual_calculation(rep, capsys):
+    calc = {"field": {"NativeVisualCalculation": {"Language": "dax", "Name": "Cumul",
+                                                  "Expression": 'RUNNINGSUM([Revenue]) & "[Revenue]" & [Own label]'}},
+            "queryRef": "select", "nativeQueryRef": "Cumul"}
+    labelled = {**meas("Sales", "Cost"), "displayName": "Own label"}
+    p = rep / "Sales.Report/definition/pages/p1/visuals/hid1/visual.json"
+    data = json.loads(p.read_text())
+    data["visual"]["query"]["queryState"]["Values"]["projections"] += [labelled, calc]
+    write(p, data)
+    run(rep, "remap", "--rename", "Sales[Revenue]=Sales[Obrat]", "--rename", "Sales[Cost]=Sales[Naklad]", "--apply")
+    expr = load(rep, "p1", "hid1")["visual"]["query"]["queryState"]["Values"]["projections"][-1]["field"]
+    assert expr["NativeVisualCalculation"]["Expression"] == 'RUNNINGSUM([Obrat]) & "[Revenue]" & [Own label]'
+    assert "Vizualni vypocet [Cumul]" in capsys.readouterr().out
+
+
+def test_renamed_page_folders(rep, capsys):
+    """Page and visual folders may be renamed, the ID is "name" inside the file."""
+    pages = rep / "Sales.Report/definition/pages"
+    run(rep, "cleanup")
+    before = capsys.readouterr().out
+    (pages / "p1").rename(pages / "z overview")
+    (pages / "p2").rename(pages / "a detail")
+    run(rep, "cleanup")
+    assert capsys.readouterr().out == before
+    run(rep, "list")
+    out = capsys.readouterr().out
+    assert out.index("Overview") < out.index("Detail") and "a detail" not in out
+
+
+def test_cleanup_keeps_visuals_without_field_wells(rep, capsys):
+    d = rep / "Sales.Report/definition"
+    report = json.loads((d / "report.json").read_text())
+    report["publicCustomVisuals"] = ["clockABC"]
+    report["resourcePackages"] = [{"name": "fileVis1", "type": "CustomVisual", "items": []}]
+    write(d / "report.json", report)
+    types = ["qnaVisual", "aiNarratives", "rdlVisual", "clockABC", "fileVis1"]
+    for t in types:
+        write(d / f"pages/p2/visuals/{t}/visual.json", {"name": t, "visual": {"visualType": t}})
+    run(rep, "cleanup", "--delete", "empty", "--apply")
+    assert all((d / f"pages/p2/visuals/{t}").exists() for t in types)
+    assert not (d / "pages/p2/visuals/empty1").exists()
+    out = capsys.readouterr().out
+    assert out.count("custom visual je nemusi potrebovat") == 2
+
+
+def test_cleanup_collapses_kept_hidden(rep, capsys):
+    run(rep, "cleanup")
+    out = capsys.readouterr().out
+    assert "1x skryty, pouziva ho bookmark" in out and "hid2" not in out
+    run(rep, "cleanup", "--show-kept")
+    assert "hid2" in capsys.readouterr().out
+
+
+def test_texts_multiline_and_ansi(rep, tmp_path, capsys):
+    p = rep / "Sales.Report/definition/pages/p1/visuals/tb1/visual.json"
+    data = json.loads(p.read_text())
+    data["visual"]["visualContainerObjects"]["general"] = [{"properties": {"altText": lit("Line 1\nLine 2 ")}}]
+    write(p, data)
+    f = tmp_path / "t.csv"
+    run(rep, "texts-export", str(f))
+    run(rep, "texts-import", str(f))
+    assert "Neni co menit" in capsys.readouterr().out
+    f.write_bytes(f.read_text(encoding="utf-8-sig").replace("Line 2", "Žluť").encode("cp1250"))
+    run(rep, "texts-import", str(f), "--apply")
+    assert "neni v UTF-8" in capsys.readouterr().out
+    if locale.getpreferredencoding(False).lower() in ("utf-8", "cp1250"):
+        value = load(rep, "p1", "tb1")["visual"]["visualContainerObjects"]["general"][0]["properties"]["altText"]
+        assert value == lit("Line 1\nŽluť")
+
+
+def test_snap_warns_about_new_overlaps(rep, capsys):
+    v = rep / "Sales.Report/definition/pages/p2/visuals"
+    for name, x in (("a1", 0), ("a2", 102)):
+        write(v / name / "visual.json", {"name": name, "position": {"x": x, "y": 600, "width": 101, "height": 48},
+                                         "visual": {"visualType": "textbox"}})
+    run(rep, "snap", "--ids", "a1", "a2")  # a1 ends at 104, a2 starts there
+    assert "nove prekryva" not in capsys.readouterr().out
+    run(rep, "snap", "--ids", "a1")  # a2 stays at 102
+    assert "Detail: a1 x a2" in capsys.readouterr().out
+
+
+def test_theme_reset_rejects_unknown_what(rep):
+    with pytest.raises(SystemExit, match="color"):
+        run(rep, "theme-reset", "--what", "color")

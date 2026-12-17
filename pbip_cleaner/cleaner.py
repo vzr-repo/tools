@@ -1,6 +1,6 @@
 """pbip_cleaner: batch fixes of Power BI reports saved as PBIP (PBIR format), without Power BI Desktop.
 
-    python cleaner.py list          REPORT [--all] [--csv FILE]
+    python cleaner.py list          REPORT [--csv FILE]
     python cleaner.py fields        REPORT
     python cleaner.py remap         REPORT (--map FILE | --rename "Old[Field]=New[Field]" ...)
     python cleaner.py layout        REPORT --from PAGE [--to PAGE ...] [--by type|title|fields]
@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pbir import (DECORATIVE, DYNAMIC, SLICERS, Batch, JsonDoc, Report, dax_refs, entity_of, general_entry,  # noqa: E402
+from pbir import (DECORATIVE, DYNAMIC, FIELDLESS, SLICERS, Batch, JsonDoc, Report, dax_refs, entity_of, general_entry,  # noqa: E402
                   is_field_bound, iter_refs, parse_ref, prune, read_csv, rewrite_dax, set_text_prop, table, text_prop,
                   write_csv)
 
@@ -115,6 +115,7 @@ class Remapper:
     def __init__(self, tables, fields):
         self.tables, self.fields = tables, fields
         self.hits = Counter()
+        self.calcs: list[tuple[str, str, str]] = []  # visual calculations: (name, old DAX, new DAX)
 
     def target(self, entity, prop):
         if (entity, prop) in self.fields:
@@ -140,7 +141,7 @@ class Remapper:
         return text, None, None
 
     def apply(self, data):
-        done = set()
+        done, moved = set(), {}
         for _kind, ref, sref, aliases in list(iter_refs(data)):
             entity = entity_of(sref, aliases)
             new = self.target(entity, ref["Property"])
@@ -163,10 +164,43 @@ class Remapper:
                     same = {"Name": name, "Entity": nt, "Type": 0}
                     from_list.append(same)
                 sref["Source"] = same["Name"]
+                moved.setdefault(id(from_list), []).append(entry)
+        if moved:
+            self._drop_unused_sources(data, moved)
         self._tables_and_strings(data, done)
 
-    def _tables_and_strings(self, node, done):
+    def _drop_unused_sources(self, node, moved):
+        """Remove a From entry whose last field moved elsewhere: its table may no longer exist in the model."""
         if isinstance(node, dict):
+            entries = moved.get(id(node.get("From")))
+            if entries:
+                used = set(re.findall(r'"Source": "((?:[^"\\]|\\.)*)"', json.dumps(node, ensure_ascii=False)))
+                node["From"][:] = [e for e in node["From"] if not any(e is x for x in entries) or e.get("Name") in used]
+            for v in node.values():
+                self._drop_unused_sources(v, moved)
+        elif isinstance(node, list):
+            for v in node:
+                self._drop_unused_sources(v, moved)
+
+    def _visual_calcs(self, query_state, names):
+        """Visual calculations refer to other fields by the name shown in the visual, so they follow its change."""
+        if isinstance(query_state, dict):
+            calc = query_state.get("NativeVisualCalculation")
+            if isinstance(calc, dict) and isinstance(calc.get("Expression"), str):
+                new = rewrite_dax(calc["Expression"], {}, {}, names)
+                if new != calc["Expression"]:
+                    self.calcs.append((calc.get("Name", "?"), calc["Expression"], new))
+                    calc["Expression"] = new
+            for v in query_state.values():
+                self._visual_calcs(v, names)
+        elif isinstance(query_state, list):
+            for v in query_state:
+                self._visual_calcs(v, names)
+
+    def _tables_and_strings(self, node, done, names=None):
+        if isinstance(node, dict):
+            if isinstance(node.get("queryState"), dict):
+                names = {}
             if isinstance(node.get("From"), list):
                 for e in node["From"]:
                     if isinstance(e, dict) and e.get("Entity") in self.tables:
@@ -182,11 +216,15 @@ class Remapper:
                         node[key] = new
                         if key == "queryRef" and old_p and node.get("nativeQueryRef") == old_p:
                             node["nativeQueryRef"] = new_p
+                            if names is not None and "field" in node and not node.get("displayName") and old_p != new_p:
+                                names[old_p] = new_p
             for v in node.values():
-                self._tables_and_strings(v, done)
+                self._tables_and_strings(v, done, names)
+            if names and isinstance(node.get("queryState"), dict):
+                self._visual_calcs(node["queryState"], names)
         elif isinstance(node, list):
             for v in node:
-                self._tables_and_strings(v, done)
+                self._tables_and_strings(v, done, names)
 
 
 def remap_extensions(r: Report, rm: Remapper, columns: set):
@@ -268,6 +306,8 @@ def cmd_remap(r: Report, a):
     table(("Soubor", "Odkazu"), rows, width=80)
     for name, old, new in dax_changes:
         print(f"\nDAX miry reportu [{name}]:\n  - {old.strip()}\n  + {new.strip()}")
+    for name, old, new in rm.calcs:
+        print(f"\nVizualni vypocet [{name}]:\n  - {old.strip()}\n  + {new.strip()}")
     for w in dict.fromkeys(warnings):
         print(f"POZOR: mira reportu {w}")
     for key in [f"{t}[{p}]" for t, p in fields] + list(tables):
@@ -326,8 +366,28 @@ def cmd_layout(r: Report, a):
     batch.commit(a.apply)
 
 
+def rects(r: Report):
+    """Visible visuals by (page, parent group), because positions in a group are relative to it."""
+    out = defaultdict(dict)
+    for v in r.visuals:
+        pos = v.data.get("position", {})
+        if not v.hidden and all(isinstance(pos.get(k), (int, float)) for k in POS_KEYS):
+            out[v.page.id, v.parent][v.id] = (pos["x"], pos["y"], pos["x"] + pos["width"], pos["y"] + pos["height"])
+    return out
+
+
+def overlaps(boxes: dict) -> set:
+    ids = list(boxes)
+    return {(i, j) for n, i in enumerate(ids) for j in ids[n + 1:]
+            if boxes[i][0] < boxes[j][2] and boxes[j][0] < boxes[i][2]
+            and boxes[i][1] < boxes[j][3] and boxes[j][1] < boxes[i][3]}
+
+
 def cmd_snap(r: Report, a):
     g = a.grid
+    if g < 1:
+        raise SystemExit("--grid musi byt aspon 1.")
+    before = {key: overlaps(boxes) for key, boxes in rects(r).items()}
     batch = Batch(r)
     rows = []
     for v in r.select(a.pages, a.types, a.ids, groups=True):
@@ -343,6 +403,13 @@ def cmd_snap(r: Report, a):
             batch.save(v.doc)
             rows.append((v.page.name, v.id, v.type, ", ".join(f"{k}={change[k]}" for k in change)))
     table(("Stranka", "Visual ID", "Typ", "Zmena"), rows, width=70)
+    names = {p.id: p.name for p in r.pages}
+    new = [(names[page], *pair) for (page, parent), boxes in rects(r).items()
+           for pair in sorted(overlaps(boxes) - before[page, parent])]
+    if new:
+        print(f"\nPOZOR: po zarovnani se nove prekryva {len(new)} dvojic vizualu (zkus mensi --grid, nebo omez vyber pres --pages, --types, --ids):")
+        for page, i, j in new:
+            print(f"  {page}: {i} x {j}")
     batch.commit(a.apply)
 
 
@@ -372,7 +439,9 @@ def strip_hardcoded(objects: dict, what, field_bound) -> list[str]:
 
 
 def cmd_theme_reset(r: Report, a):
-    what = set(a.what.split(","))
+    what = {w.strip() for w in a.what.split(",") if w.strip()}
+    if not what or what - {"colors", "fonts"}:
+        raise SystemExit(f"--what '{a.what}': mozne hodnoty jsou colors, fonts nebo colors,fonts.")
     batch = Batch(r)
     rows = []
     skipped = 0
@@ -433,9 +502,9 @@ def cmd_texts_import(r: Report, a):
         for col, obj, prop in TEXTS:
             if col not in line or line[col] is None:
                 continue
-            new = line[col].strip()
+            new = line[col].replace("\r\n", "\n").strip()
             old = text_prop(v.visual, obj, prop) or ""
-            if new == old or new == DYNAMIC:
+            if new == old.replace("\r\n", "\n").strip() or new == DYNAMIC:
                 continue
             set_text_prop(v.visual, obj, prop, new)
             rows.append((v.page.name, v.id, col, old, new or "(smazano)"))
@@ -536,12 +605,23 @@ def cmd_cleanup(r: Report, a):
     children = Counter(v.parent for v in r.visuals if v.parent)
     batch = Batch(r)
     rows = []
+    kept = Counter()
+    report_file = r.definition / "report.json"
+    report_doc = JsonDoc(report_file) if report_file.exists() else None
+    custom = set()  # AppSource, organizational and imported from a file
+    if report_doc:
+        custom |= set(report_doc.data.get("publicCustomVisuals") or [])
+        custom |= {x.get("name") for x in report_doc.data.get("organizationCustomVisuals") or []}
+        custom |= {x.get("name") for x in report_doc.data.get("resourcePackages") or [] if x.get("type") == "CustomVisual"}
     live = {p.id: set() for p in r.pages if p.doc}
     for v in r.visuals:
         live.setdefault(v.page.id, set()).add(v.id)
 
     def found(cat, page, vid, typ, why, path=None, fix=None):
         """fix = label of a change inside a file; path = file or folder to delete. Neither = listed only."""
+        if cat == "hidden" and path is None and not a.show_kept:
+            kept[why] += 1
+            return False
         doomed = cat in delete and (path is not None or fix is not None)
         rows.append((cat, page, vid, typ, why, (fix or "SMAZAT") if doomed else ""))
         if doomed and path is not None:
@@ -560,7 +640,11 @@ def cmd_cleanup(r: Report, a):
                 found("hidden", v.page.name, v.id, v.type, "skryty, pouziva ho bookmark (nechavam)")
             else:
                 gone = found("hidden", v.page.name, v.id, v.type, "skryty, zadny bookmark ho neukazuje", v.dir)
-        elif v.type not in DECORATIVE and not any(d.get("projections") for d in v.query_state.values()):
+        elif v.type in DECORATIVE | FIELDLESS or any(d.get("projections") for d in v.query_state.values()):
+            pass
+        elif v.type in custom or v.type == "?":
+            found("empty", v.page.name, v.id, v.type, "bez poli, ale custom visual je nemusi potrebovat (nechavam)")
+        else:
             gone = found("empty", v.page.name, v.id, v.type, "bez poli", v.dir)
         if gone:
             live[v.page.id].discard(v.id)
@@ -633,9 +717,8 @@ def cmd_cleanup(r: Report, a):
             batch.save(index)
 
     # custom visuals registered in the report that no visual uses
-    report_file = r.definition / "report.json"
-    if report_file.exists():
-        doc = JsonDoc(report_file)
+    if report_doc:
+        doc = report_doc
         types = {v.type for v in r.visuals}
         registered = doc.data.get("publicCustomVisuals") or []
         unused = [x for x in registered if x not in types]
@@ -666,6 +749,8 @@ def cmd_cleanup(r: Report, a):
             batch.save(r.extensions)
 
     table(("Kategorie", "Stranka", "ID / nazev", "Typ", "Nalez", "Akce"), rows, width=70)
+    for why, n in kept.most_common():
+        print(f"\n{n}x {why}. Seznam: --show-kept")
     if not delete:
         print(f"\nJen vypis. Ke smazani pridej napr. --delete hidden,empty --apply (kategorie: {', '.join(CLEANUP)}, all)")
     batch.commit(a.apply)
@@ -723,6 +808,7 @@ def main(argv=None):
     s.set_defaults(fn=cmd_sync_slicers)
     s = sub.add_parser("cleanup", parents=[common, write], help="skryte a prazdne vizualy, skupiny, stranky, bookmarky, custom visuals, miry reportu")
     s.add_argument("--delete", help=f"kategorie ke smazani oddelene carkou: {','.join(CLEANUP)} nebo all")
+    s.add_argument("--show-kept", action="store_true", help="vypsat i skryte vizualy, ktere zustavaji")
     s.set_defaults(fn=cmd_cleanup)
 
     a = p.parse_args(argv)

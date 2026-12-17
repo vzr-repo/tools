@@ -119,7 +119,7 @@ for rule in ROLE_MAP.values():
 
 index = {}
 for path in pages_dir.glob("*/visuals/*/visual.json"):
-    index.setdefault(path.parent.name, []).append(path)
+    index.setdefault(read_json(path).get("name", path.parent.name), []).append(path)  # slozka muze byt prejmenovana
 
 
 # ------------------------------- transformace ------------------------------
@@ -223,7 +223,11 @@ def page_dirs():
     order_file = pages_dir / "pages.json"
     order = read_json(order_file).get("pageOrder", []) if order_file.exists() else []
     position = {page_id: i for i, page_id in enumerate(order)}
-    return sorted((p for p in pages_dir.iterdir() if p.is_dir()), key=lambda p: (position.get(p.name, len(order)), p.name))
+
+    def page_id(p):
+        page_file = p / "page.json"
+        return (read_json(page_file).get("name") if page_file.exists() else None) or p.name
+    return sorted((p for p in pages_dir.iterdir() if p.is_dir()), key=lambda p: (position.get(page_id(p), len(order)), p.name))
 
 
 def list_visuals(show_all):
