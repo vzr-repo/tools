@@ -108,7 +108,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | M08 | model | obousměrné a neaktivní vztahy |
 | M09 | AI | technické názvy (podtržítka, camelCase) |
 | M10 | model | kolize názvů (míra = sloupec, duplicitní míry) – Desktop pak projekt neotevře |
-| M11 | model | DAX odkazuje na neexistující míru / sloupec |
+| M11 | model | DAX odkazuje na neexistující míru / sloupec (i v mírách uložených jen v reportu) |
 | R01 | report | datové vizuály bez titulku |
 | R02 | report | barvy zapsané přímo ve vizuálu místo theme |
 | R03 | report | skryté stránky |
@@ -118,7 +118,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | R08 | report | slicery s uloženým výchozím výběrem |
 | R09 | report | záložky, které mění filtry |
 | R10 | AI | vizuály bez alternativního textu |
-| R11 | report | vizuály odkazují na neexistující pole (vizuál ukáže chybu) |
+| R11 | report | vizuály odkazují na neexistující pole (vizuál ukáže chybu); míry uložené jen v reportu (report-level) zná |
 | R12 | report | report bez vlastního theme |
 | R13 | report | osiřelé formátování (barva pro hodnotu ze smazaného pole) – neškodí, jen zbytečné |
 | M12 | AI | žádná tabulka není označená jako kalendář (dataCategory Time) |

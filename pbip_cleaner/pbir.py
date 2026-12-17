@@ -149,6 +149,8 @@ class Report:
                 vdoc = JsonDoc(vf)
                 self.visuals.append(Visual(page, vdoc.data.get("name", vf.parent.name), vf.parent, vdoc))
         self._bookmarks: list[JsonDoc] | None = None
+        ext_file = self.definition / "reportExtensions.json"
+        self.extensions: JsonDoc | None = JsonDoc(ext_file) if ext_file.exists() else None
 
     @property
     def bookmarks(self) -> list[JsonDoc]:
@@ -156,6 +158,11 @@ class Report:
             folder = self.definition / "bookmarks"
             self._bookmarks = [JsonDoc(p) for p in sorted(folder.glob("*.bookmark.json"))] if folder.is_dir() else []
         return self._bookmarks
+
+    def report_measures(self) -> list[tuple[str, dict]]:
+        """Measures stored in the report, not in the model: [(table, measure dict)]."""
+        entities = (self.extensions.data.get("entities") or []) if self.extensions else []
+        return [(e.get("name", ""), m) for e in entities for m in e.get("measures") or []]
 
     def other_docs(self) -> list[JsonDoc]:
         """report.json and page.json files (they hold report and page filters)."""
@@ -204,8 +211,9 @@ class Batch:
             self.writes[doc.path] = doc
 
     def delete(self, path: Path):
-        if path not in self.deletes:
-            self.deletes.append(path)
+        if any(path == d or d in path.parents for d in self.deletes):
+            return  # already goes away with its folder
+        self.deletes = [d for d in self.deletes if path not in d.parents] + [path]
 
     def commit(self, apply: bool) -> None:
         if not self.writes and not self.deletes:
@@ -376,3 +384,62 @@ def entity_of(source_ref: dict, aliases: dict) -> str | None:
         return source_ref["Entity"]
     hit = aliases.get(source_ref.get("Source"))
     return hit[0]["Entity"] if hit else None
+
+
+# ---------------------------------------------------------------- DAX of report-level measures
+DAX_TOKEN = re.compile(
+    r"""(?P<skip>"(?:[^"]|"")*"|//[^\n]*|--[^\n]*|/\*.*?\*/)"""
+    r"""|(?:(?P<quoted>'(?:[^']|'')+')|(?<![\w.])(?P<word>[^\W\d][\w.]*))?(?P<gap>\s*)\[(?P<field>(?:[^\]]|\]\])+)\]"""
+    r"""|(?P<quoted_table>'(?:[^']|'')+')|(?<![\w.])(?P<bare>[^\W\d][\w.]*)(?P<call>\s*\()?""", re.S)
+DAX_KEYWORDS = {"VAR", "RETURN", "IN", "NOT", "AND", "OR", "ASC", "DESC", "TRUE", "FALSE", "ORDER", "BY", "EVALUATE", "DEFINE", "MEASURE"}
+
+
+def dax_table(name: str) -> str:
+    """Table name as written in DAX: quotes unless it is a plain ASCII identifier."""
+    plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and name.upper() not in DAX_KEYWORDS
+    return name if plain else "'" + name.replace("'", "''") + "'"
+
+
+def dax_refs(dax: str):
+    """Yield (table or None, field) for every Table[Field] / [Field] outside strings and comments."""
+    for m in DAX_TOKEN.finditer(dax):
+        if m["field"]:
+            word = m["word"] if m["word"] and m["word"].upper() not in DAX_KEYWORDS else None
+            name = m["quoted"][1:-1].replace("''", "'") if m["quoted"] else word
+            yield name, m["field"].replace("]]", "]")
+
+
+def rewrite_dax(dax: str, tables: dict, fields: dict, measures: dict) -> str:
+    """Rename references in a DAX expression; strings, comments, variables and functions stay. Like DAX, ignores letter case.
+
+    tables {old: new}, fields {(table, field): (table, field)}, measures {name: new name} for references without a table."""
+    tables = {k.casefold(): v for k, v in tables.items()}
+    fields = {(t.casefold(), f.casefold()): v for (t, f), v in fields.items()}
+    measures = {k.casefold(): v for k, v in measures.items()}
+    variables = {v.casefold() for v in re.findall(r"\bVAR\s+([^\W\d]\w*)", dax, re.I)}
+
+    def sub(m):
+        if m["skip"]:
+            return m[0]
+        if m["field"]:
+            field = m["field"].replace("]]", "]")
+            keyword = m["word"] if m["word"] and m["word"].upper() in DAX_KEYWORDS else ""
+            if (m["word"] and not keyword) or m["quoted"]:
+                name = m["quoted"][1:-1].replace("''", "'") if m["quoted"] else m["word"]
+                if (name.casefold(), field.casefold()) in fields:
+                    nt, nf = fields[(name.casefold(), field.casefold())]
+                elif name.casefold() in tables:
+                    nt, nf = tables[name.casefold()], field
+                else:
+                    return m[0]
+                return f"{dax_table(nt)}{m['gap']}[{nf.replace(']', ']]')}]"
+            new = measures.get(field.casefold())
+            return f"{keyword}{m['gap']}[{new.replace(']', ']]')}]" if new else m[0]
+        if m["quoted_table"]:
+            name = m["quoted_table"][1:-1].replace("''", "'")
+            return dax_table(tables[name.casefold()]) if name.casefold() in tables else m[0]
+        if m["call"] or m["bare"].casefold() in variables or m["bare"].casefold() not in tables:
+            return m[0]
+        return dax_table(tables[m["bare"].casefold()])
+
+    return DAX_TOKEN.sub(sub, dax)

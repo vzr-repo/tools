@@ -303,6 +303,8 @@ def audituj(p: Projekt, a):
             f"{len(p.role)} rolí (RLS/OLS)",
             f"- Model: {len(p.tabulky)} tables · {len(p.sloupce)} columns · {len(p.miry)} measures · {len(p.vztahy)} relationships · "
             f"{len(p.role)} roles (RLS/OLS)"),
+          *([L(f"- Míry uložené jen v reportu (report-level): {len(p.miry_reportu)}",
+               f"- Measures stored only in the report (report-level): {len(p.miry_reportu)}")] if p.miry_reportu else []),
           *([f"- Storage mode: {vykon.rezimy(p)}"] if vykon.rezimy(p) else []),
           L(f"- Nálezy: {pocty['chyba']} chyb · {pocty['varovani']} varování · {pocty['info']} info"
             + (f" · {potlacene} potlačeno výjimkou" if potlacene else ""),

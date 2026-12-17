@@ -9,7 +9,7 @@
     python cleaner.py texts-export  REPORT FILE.csv
     python cleaner.py texts-import  REPORT FILE.csv
     python cleaner.py sync-slicers  REPORT [--min 2]
-    python cleaner.py cleanup       REPORT [--delete hidden,empty,groups,bookmarks]
+    python cleaner.py cleanup       REPORT [--delete hidden,empty,groups,bookmarks,pages,customvisuals,measures]
 
 Every command that changes files is a dry run until you add --apply. REPORT is the .pbip file, the *.Report folder
 or a folder with one *.Report. Most commands accept --pages, --types and --ids to limit the scope.
@@ -17,14 +17,16 @@ or a folder with one *.Report. Most commands accept --pages, --types and --ids t
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pbir import (DECORATIVE, DYNAMIC, SLICERS, Batch, JsonDoc, Report, entity_of, general_entry,  # noqa: E402
-                  is_field_bound, iter_refs, parse_ref, prune, read_csv, set_text_prop, table, text_prop, write_csv)
+from pbir import (DECORATIVE, DYNAMIC, SLICERS, Batch, JsonDoc, Report, dax_refs, entity_of, general_entry,  # noqa: E402
+                  is_field_bound, iter_refs, parse_ref, prune, read_csv, rewrite_dax, set_text_prop, table, text_prop,
+                  write_csv)
 
 
 def flags(v) -> str:
@@ -73,6 +75,11 @@ def cmd_fields(r: Report, a):
             key = f"{entity_of(sref, aliases)}[{ref['Property']}]"
             uses[key].add(label)
             kinds[key].add(kind or "?")
+    for _, m in r.report_measures():
+        for t, f in dax_refs(m.get("expression", "")):
+            if t:
+                uses[f"{t}[{f}]"].add(f"mira reportu [{m['name']}]")
+                kinds[f"{t}[{f}]"].add("DAX")
     rows = [(k, "/".join(sorted(kinds[k])), len(uses[k]), ", ".join(sorted(uses[k]))[:120]) for k in sorted(uses)]
     table(("Pole", "Druh", "Pocet", "Kde"), rows, width=70)
     print(f"\nPouzitych poli: {len(rows)}. Pro kontrolu proti modelu (rozbite odkazy) spust pbip_audit.")
@@ -182,18 +189,87 @@ class Remapper:
                 self._tables_and_strings(v, done)
 
 
+def remap_extensions(r: Report, rm: Remapper, columns: set):
+    """Report-level measures (reportExtensions.json): table, name, DAX and stored references.
+    Returns [(name, old DAX, new DAX)] and warnings.
+
+    [Name] without a table is renamed only when the old name is not a column in the report: a measure name is unique
+    in the model, a column name is not, so such a reference could mean something else."""
+    doc = r.extensions
+    seen = Counter(f for _, f in rm.fields)
+    renamed = {f: nf for (_, f), (_, nf) in rm.fields.items() if f != nf}
+    measures = {f: nf for (t, f), (_, nf) in rm.fields.items() if f != nf and seen[f] == 1 and (t, f) not in columns}
+    real = {k.casefold(): k for k in rm.tables} | {(t.casefold(), f.casefold()): (t, f) for t, f in rm.fields}
+    by_measure = {f.casefold(): next(k for k in rm.fields if k[1] == f) for f in measures}
+    warnings = []
+    entities, changed = doc.data.get("entities") or [], []
+    by_name: dict[str, dict] = {}
+    out = []
+    for e in entities:
+        table_name = e.get("name", "")
+        home = rm.tables.get(table_name, table_name)
+        for m in [None, *(e.get("measures") or [])]:  # None keeps an entity without measures
+            nt, nf = home, None
+            if m is not None:
+                old = m.get("expression", "")
+                for t, f in dax_refs(old):  # only counts the hits, rewrite_dax does the change
+                    if t:
+                        rm.target(*real.get((t.casefold(), f.casefold()), (real.get(t.casefold(), t), f)))
+                    elif f.casefold() in by_measure:
+                        rm.target(*by_measure[f.casefold()])
+                        if f'"{f}"' in old:
+                            warnings.append(f"[{m['name']}]: [{f}] je mozna i sloupec vytvoreny primo v DAX, zkontroluj prepis")
+                    elif f in renamed:
+                        warnings.append(f"[{m['name']}]: [{f}] je bez tabulky a muze jit o sloupec, neprepsano")
+                m["expression"] = rewrite_dax(old, rm.tables, rm.fields, measures)
+                if m["expression"] != old:
+                    changed.append((m["name"], old, m["expression"]))
+                for ref in (m.get("references") or {}).get("measures") or []:
+                    hit = rm.target(ref.get("entity"), ref.get("name"))
+                    if hit:
+                        ref["entity"], ref["name"] = hit
+                hit = rm.target(table_name, m["name"])
+                if hit:
+                    nt, nf = hit
+                    m["name"] = nf
+            elif e.get("measures"):
+                continue
+            if nt not in by_name:
+                by_name[nt] = {**e, "name": nt}
+                by_name[nt].pop("measures", None)
+                out.append(by_name[nt])
+            if m is not None:
+                by_name[nt].setdefault("measures", []).append(m)
+    if entities:
+        doc.data["entities"] = out
+    return changed, warnings
+
+
 def cmd_remap(r: Report, a):
     tables, fields = load_map(a)
     rm = Remapper(tables, fields)
     batch = Batch(r)
     rows = []
+    columns = {(entity_of(sref, al), ref["Property"]) for _, doc in all_docs(r)
+               for kind, ref, sref, al in iter_refs(doc.data) if kind == "Column"}
     for label, doc in all_docs(r):
         before = Counter(rm.hits)
         rm.apply(doc.data)
         if doc.changed:
             batch.save(doc)
             rows.append((label, sum((rm.hits - before).values())))
+    dax_changes, warnings = [], []
+    if r.extensions:
+        before = Counter(rm.hits)
+        dax_changes, warnings = remap_extensions(r, rm, columns)
+        if r.extensions.changed:
+            batch.save(r.extensions)
+            rows.append(("miry reportu (reportExtensions.json)", sum((rm.hits - before).values())))
     table(("Soubor", "Odkazu"), rows, width=80)
+    for name, old, new in dax_changes:
+        print(f"\nDAX miry reportu [{name}]:\n  - {old.strip()}\n  + {new.strip()}")
+    for w in dict.fromkeys(warnings):
+        print(f"POZOR: mira reportu {w}")
     for key in [f"{t}[{p}]" for t, p in fields] + list(tables):
         if not rm.hits[key]:
             print(f"POZOR: {key} se v reportu nepouziva (preklep, nebo uz prejmenovano?)")
@@ -396,55 +472,149 @@ def cmd_sync_slicers(r: Report, a):
 
 
 # ---------------------------------------------------------------- cleanup
+CLEANUP = ("hidden", "empty", "groups", "bookmarks", "pages", "customvisuals", "measures")
+
+
+def clean_bookmark(doc: JsonDoc, live: dict[str, set]) -> list[str]:
+    """Drop references to missing pages and visuals from a bookmark; returns what was missing.
+
+    live maps page ID -> IDs of its visuals and groups."""
+    missing = []
+
+    def groups(node):
+        for gid in list(node):
+            if gid not in ids:
+                missing.append(gid)
+                del node[gid]
+            else:
+                groups(node[gid].get("children") or {})
+
+    sections = doc.data.get("explorationState", {}).get("sections") or {}
+    for page_id in list(sections):
+        if page_id not in live:
+            missing.append(f"stranka {page_id}")
+            del sections[page_id]
+            continue
+        ids, states = live[page_id], sections[page_id].get("visualContainers") or {}
+        for vid in [v for v in states if v not in ids]:
+            missing.append(vid)
+            del states[vid]
+        groups(sections[page_id].get("visualContainerGroups") or {})
+    options = doc.data.get("options") or {}
+    known = set().union(*live.values()) if live else set()
+    targets = options.get("targetVisualNames") or []
+    alive = [v for v in targets if v in known]
+    if alive != targets:
+        missing += [v for v in targets if v not in known and v not in missing]
+        if alive:  # an empty target list could make the bookmark act on every visual, so that one stays as it is
+            options["targetVisualNames"] = alive
+    return missing
+
+
+def unused_measures(r: Report) -> list[tuple[str, dict]]:
+    """Report-level measures that no visual, filter or bookmark shows, not even through another report-level measure."""
+    own = r.report_measures()
+    names = {m["name"].casefold(): m for _, m in own}
+    used = {ref["Property"].casefold() for _, doc in all_docs(r) for _, ref, _, _ in iter_refs(doc.data)} & set(names)
+    queue = list(used)
+    while queue:
+        for _, f in dax_refs(names[queue.pop()].get("expression", "")):
+            if f.casefold() in names and f.casefold() not in used:
+                used.add(f.casefold())
+                queue.append(f.casefold())
+    return [(t, m) for t, m in own if m["name"].casefold() not in used]
+
+
 def cmd_cleanup(r: Report, a):
     delete = set(filter(None, (a.delete or "").split(",")))
-    unknown = delete - {"hidden", "empty", "groups", "bookmarks"}
+    if "all" in delete:
+        delete = set(CLEANUP)
+    unknown = delete - set(CLEANUP)
     if unknown:
-        raise SystemExit(f"--delete: nezname kategorie {', '.join(unknown)}")
+        raise SystemExit(f"--delete: nezname kategorie {', '.join(sorted(unknown))}. Mozne: {', '.join(CLEANUP)}, all")
     marks_text = "\n".join(d.path.read_text(encoding="utf-8-sig") for d in r.bookmarks)
     children = Counter(v.parent for v in r.visuals if v.parent)
     batch = Batch(r)
     rows = []
+    live = {p.id: set() for p in r.pages if p.doc}
+    for v in r.visuals:
+        live.setdefault(v.page.id, set()).add(v.id)
 
-    def found(cat, page, vid, typ, why, path=None):
-        doomed = cat in delete and path is not None
-        rows.append((cat, page, vid, typ, why, "SMAZAT" if doomed else ""))
-        if doomed:
+    def found(cat, page, vid, typ, why, path=None, fix=None):
+        """fix = label of a change inside a file; path = file or folder to delete. Neither = listed only."""
+        doomed = cat in delete and (path is not None or fix is not None)
+        rows.append((cat, page, vid, typ, why, (fix or "SMAZAT") if doomed else ""))
+        if doomed and path is not None:
             batch.delete(path)
+        return doomed
 
     for v in r.visuals:
+        gone = False
         if v.is_group:
             if not children[v.id]:
-                found("groups", v.page.name, v.id, "group", "prazdna skupina", v.dir)
-            continue
-        if v.hidden:
+                gone = found("groups", v.page.name, v.id, "group", "prazdna skupina", v.dir)
+        elif v.hidden:
             if v.type in SLICERS:
-                rows.append(("hidden", v.page.name, v.id, v.type, "skryty slicer, filtruje stranku (nechavam)", ""))
+                found("hidden", v.page.name, v.id, v.type, "skryty slicer, filtruje stranku (nechavam)")
             elif v.id in marks_text:
-                rows.append(("hidden", v.page.name, v.id, v.type, "skryty, pouziva ho bookmark (nechavam)", ""))
+                found("hidden", v.page.name, v.id, v.type, "skryty, pouziva ho bookmark (nechavam)")
             else:
-                found("hidden", v.page.name, v.id, v.type, "skryty, zadny bookmark ho neukazuje", v.dir)
+                gone = found("hidden", v.page.name, v.id, v.type, "skryty, zadny bookmark ho neukazuje", v.dir)
         elif v.type not in DECORATIVE and not any(d.get("projections") for d in v.query_state.values()):
-            found("empty", v.page.name, v.id, v.type, "bez poli", v.dir)
+            gone = found("empty", v.page.name, v.id, v.type, "bez poli", v.dir)
+        if gone:
+            live[v.page.id].discard(v.id)
 
-    pages = {p.id for p in r.pages}
-    by_page = defaultdict(set)
-    for v in r.visuals:
-        by_page[v.page.id].add(v.id)
+    # pages: no visual at all (a page emptied by this very run shows up next time)
+    visuals_text = "\n".join(v.doc.path.read_text(encoding="utf-8-sig") for v in r.visuals)
+    active_pages = {d.data.get("explorationState", {}).get("activeSection") for d in r.bookmarks}
+    full = {v.page.id for v in r.visuals}
+    last = None if full else next((p for p in r.pages if p.doc), None)  # a report needs at least one page
+    dead_pages = []
+    for p in r.pages:
+        if p.doc is None:
+            if p.id not in full:
+                found("pages", p.name, p.id, "slozka", "slozka bez page.json a bez vizualu", p.dir)
+            continue
+        if p.id in full:
+            continue
+        if (p.doc.data.get("objects") or {}).get("background") and '"image"' in json.dumps(p.doc.data["objects"]):
+            found("pages", p.name, p.id, "page", "bez vizualu, ale ma obrazek na pozadi (nechavam)")
+        elif p.id in visuals_text or p.id in active_pages:
+            found("pages", p.name, p.id, "page", "bez vizualu, ale vede na ni tlacitko, tooltip nebo bookmark (nechavam)")
+        elif p is last:
+            found("pages", p.name, p.id, "page", "bez vizualu, ale report musi mit aspon jednu stranku (nechavam)")
+        elif found("pages", p.name, p.id, "page", "bez vizualu", p.dir):
+            dead_pages.append(p.id)
+    if dead_pages:
+        for pid in dead_pages:
+            live.pop(pid, None)
+        index_file = r.pages_dir / "pages.json"
+        if index_file.exists():
+            index = JsonDoc(index_file)
+            if "pageOrder" in index.data:
+                index.data["pageOrder"] = [x for x in index.data["pageOrder"] if x not in dead_pages]
+            if index.data.get("activePageName") in dead_pages:
+                rest = [p for p in r.pages if p.doc and p.id not in dead_pages]
+                shown = [p for p in rest if p.doc.data.get("visibility") != "HiddenInViewMode"]
+                index.data["activePageName"] = (shown or rest)[0].id
+            batch.save(index)
+
+    # bookmarks: the whole bookmark when its page is gone, otherwise only the dead references inside
     dead = set()
     for doc in r.bookmarks:
-        state = doc.data.get("explorationState", {})
         name = doc.data.get("displayName", doc.path.name)
-        active = state.get("activeSection")
-        if active and active not in pages:
-            found("bookmarks", "", name, "bookmark", f"stranka {active} neexistuje", doc.path)
-            if "bookmarks" in delete:
+        active = doc.data.get("explorationState", {}).get("activeSection")
+        if active and active not in live:
+            if found("bookmarks", "", name, "bookmark", f"stranka {active} neexistuje", doc.path):
                 dead.add(doc.data.get("name"))
             continue
-        gone = sorted(vid for sec_id, sec in state.get("sections", {}).items() if sec_id in pages
-                      for vid in sec.get("visualContainers", {}) if vid not in by_page[sec_id])
-        if gone:
-            rows.append(("bookmarks", "", name, "bookmark", f"odkazuje na neexistujici vizualy: {', '.join(gone)}", ""))
+        missing = clean_bookmark(doc, live)
+        if missing:
+            found("bookmarks", "", name, "bookmark", f"odkazuje na neexistujici: {', '.join(missing)}",
+                  fix="VYCISTIT" if doc.changed else None)
+            if "bookmarks" in delete:
+                batch.save(doc)
     if dead:
         index_file = r.definition / "bookmarks" / "bookmarks.json"
         if index_file.exists():
@@ -462,9 +632,42 @@ def cmd_cleanup(r: Report, a):
             index.data["items"] = keep(index.data.get("items", []))
             batch.save(index)
 
+    # custom visuals registered in the report that no visual uses
+    report_file = r.definition / "report.json"
+    if report_file.exists():
+        doc = JsonDoc(report_file)
+        types = {v.type for v in r.visuals}
+        registered = doc.data.get("publicCustomVisuals") or []
+        unused = [x for x in registered if x not in types]
+        for x in unused:
+            found("customvisuals", "", x, "AppSource", "zadny vizual ho nepouziva", fix="ODEBRAT")
+        if unused and "customvisuals" in delete:
+            doc.data["publicCustomVisuals"] = [x for x in registered if x in types]
+            if not doc.data["publicCustomVisuals"]:
+                del doc.data["publicCustomVisuals"]
+            batch.save(doc)
+        for x in doc.data.get("organizationCustomVisuals") or []:
+            if x.get("name") not in types:
+                found("customvisuals", "", x.get("name", "?"), "organizacni", "mozna nepouzity, over v Desktopu (nechavam)")
+
+    # report-level measures
+    unused = unused_measures(r)
+    for t, m in unused:
+        found("measures", "", f"{t}[{m['name']}]", "mira reportu", "nepouziva ji zadny vizual, filtr ani bookmark", fix="SMAZAT")
+    if unused and "measures" in delete:
+        ids = {id(m) for _, m in unused}
+        if len(unused) == len(r.report_measures()):
+            batch.delete(r.extensions.path)
+        else:
+            entities = r.extensions.data["entities"]
+            for e in entities:
+                e["measures"] = [m for m in e.get("measures") or [] if id(m) not in ids]
+            r.extensions.data["entities"] = [e for e in entities if e["measures"]]
+            batch.save(r.extensions)
+
     table(("Kategorie", "Stranka", "ID / nazev", "Typ", "Nalez", "Akce"), rows, width=70)
     if not delete:
-        print("\nJen vypis. Ke smazani pridej napr. --delete hidden,empty,groups,bookmarks --apply")
+        print(f"\nJen vypis. Ke smazani pridej napr. --delete hidden,empty --apply (kategorie: {', '.join(CLEANUP)}, all)")
     batch.commit(a.apply)
 
 
@@ -518,8 +721,8 @@ def main(argv=None):
     s = sub.add_parser("sync-slicers", parents=[common, scope, write], help="synchronizace slicerů se stejnym polem")
     s.add_argument("--min", type=int, default=2, help="minimalni pocet sliceru na stejnem poli")
     s.set_defaults(fn=cmd_sync_slicers)
-    s = sub.add_parser("cleanup", parents=[common, write], help="skryte, prazdne vizualy, skupiny, bookmarky")
-    s.add_argument("--delete", help="kategorie ke smazani: hidden,empty,groups,bookmarks")
+    s = sub.add_parser("cleanup", parents=[common, write], help="skryte a prazdne vizualy, skupiny, stranky, bookmarky, custom visuals, miry reportu")
+    s.add_argument("--delete", help=f"kategorie ke smazani oddelene carkou: {','.join(CLEANUP)} nebo all")
     s.set_defaults(fn=cmd_cleanup)
 
     a = p.parse_args(argv)

@@ -745,3 +745,47 @@ def test_oprav_anglicka_sablona_a_nastaveni(tmp_path, anglicky):
     zapis(tmp_path / "bad.json", {"exceptions": [{"code": "D08"}]})
     with pytest.raises(ValueError, match="reason"):
         nacti_nastaveni(tmp_path / "bad.json")
+
+
+# ------------------------------------------------------------------ míry reportu (report-level)
+def s_mirami_reportu(koren: Path) -> Path:
+    pbip = pbir_projekt(koren)
+    d = koren / "Mini.Report" / "definition"
+    zapis(d / "reportExtensions.json", {"name": "extension", "entities": [{"name": "Prodej", "measures": [
+        {"name": "Z reportu", "dataType": "Double", "expression": "[Blok] * 2 + MAX ( Prodej[Nepoužitý] )", "description": "Popis"},
+        {"name": "Druhá", "dataType": "Double", "expression": "[Z reportu] + [Není]"}]}]})
+    pole = {"Measure": {"Expression": {"SourceRef": {"Schema": "extension", "Entity": "Prodej"}}, "Property": "Z reportu"}}
+    zapis(d / "pages" / "s1" / "visuals" / "karta" / "visual.json", {"name": "karta", "visual": {
+        "visualType": "card", "query": {"queryState": {"Values": {"projections": [{"field": pole}]}}}}})
+    return pbip
+
+
+def test_miry_reportu(tmp_path):
+    p = Projekt(s_mirami_reportu(tmp_path))
+    assert [m.nazev for m in p.miry_reportu] == ["Z reportu", "Druhá"] and p.miry_reportu[0].popis == "Popis"
+    assert "Z reportu" not in {m.nazev for m in p.miry}
+    nalezy = spust(p)
+    r11 = " | ".join(n.popis for n in nalezy if n.kod == "R11")
+    assert "Z reportu" not in r11 and "Zmizelý" in r11                      # skutečně chybějící pole se hlásí dál
+    m05 = {n.objekt for n in nalezy if n.kod == "M05"}
+    assert "Prodej[Blok]" not in m05 and "Prodej[Nepoužitý]" not in m05     # čte je míra reportu
+    m11 = [n for n in nalezy if n.kod == "M11" and "(report)" in n.objekt]
+    assert [(n.objekt, n.oblast) for n in m11] == [("Prodej[Druhá] (report)", "report")] and "[Není]" in m11[0].popis
+
+
+def test_miry_reportu_ve_vykonu(tmp_path):
+    from vykon import Rozbor
+    r = Rozbor(Projekt(s_mirami_reportu(tmp_path)))
+    karta = next(prime for v, prime, _ in r.vizualy if v.nazev == "karta")
+    assert karta == {"blok"}                                                # vizuál počítá míru modelu přes míru reportu
+
+
+def test_miry_reportu_legacy_a_tenky(tmp_path):
+    rep = legacy_projekt(tmp_path)
+    d = json.loads((rep / "report.json").read_text(encoding="utf-8"))
+    d["config"] = json.dumps({"modelExtensions": [{"name": "extension", "entities": [
+        {"name": "Prodej", "extends": "Prodej", "measures": [{"name": "Nová", "expression": "[Tržby] * 2"}]}]}]})
+    zapis(rep / "report.json", d)
+    assert [m.nazev for m in Projekt(rep).miry_reportu] == ["Nová"]
+    zapis(rep / "definition.pbir", {"version": "4.0", "datasetReference": {"byConnection": {"connectionString": "x"}}})
+    assert not [n for n in spust(Projekt(rep)) if n.kod in ("M11", "R11")]  # bez modelu není s čím porovnat

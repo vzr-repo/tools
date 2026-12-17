@@ -9,13 +9,13 @@ Hromadné opravy Power BI reportů uložených jako PBIP (formát PBIR) bez Powe
 |---|---|
 | `list` | Vypíše vizuály: stránka, ID, typ, pole v rolích, titulek, skryté / skupina / synchronizace. `--csv` uloží do CSV. |
 | `fields` | Všechna pole modelu použitá v reportu (vizuály, filtry, bookmarky) a kde. |
-| `remap` | Po přejmenování nebo přesunu sloupce, míry či tabulky v modelu opraví odkazy ve vizuálech, řazení, podmíněném formátování, filtrech reportu, stránek a vizuálů i v bookmarkách. |
+| `remap` | Po přejmenování nebo přesunu sloupce, míry či tabulky v modelu opraví odkazy ve vizuálech, řazení, podmíněném formátování, filtrech reportu, stránek a vizuálů, v bookmarkách i v DAX měr uložených v reportu (report-level). |
 | `layout` | Zkopíruje pozice a velikosti vizuálů ze vzorové stránky na ostatní (panel slicerů, hlavička, logo). |
 | `snap` | Zarovná pozice a velikosti do mřížky (výchozí 8 px). |
 | `theme-reset` | Odstraní napevno zadané barvy a písmo, aby vzhled řídil motiv. Formát vázaný na pole (barvy řad, podmíněné formátování) nechá. |
 | `texts-export` / `texts-import` | Titulky, podtitulky a alternativní texty do CSV k úpravě v Excelu a zpět. |
 | `sync-slicers` | Slicerům na stejném poli napříč stránkami nastaví společnou skupinu synchronizace. |
-| `cleanup` | Najde skryté vizuály, které žádný bookmark neukazuje, vizuály bez polí, prázdné skupiny a bookmarky na neexistující stránky nebo vizuály. Na požádání je smaže. |
+| `cleanup` | Najde skryté vizuály, které žádný bookmark neukazuje, vizuály bez polí, prázdné skupiny a stránky, bookmarky s odkazy na neexistující stránky nebo vizuály, nepoužité custom visuals a nepoužité míry reportu. Na požádání je smaže. |
 | [`replace_visuals.py`](README_replace_visuals.md) | Výměna vizuálů podle šablony: slicer → list slicer, tabulka ↔ matice, sjednocení formátu (samostatný skript s konfigurací v souboru). |
 
 ## Použití
@@ -45,6 +45,10 @@ Mapování je v syntaxi DAX: `Tabulka[Pole]` pro sloupec nebo míru, `Tabulka` p
 můžeš psát i v uvozovkách (`'Dim Date'[Year]`). CSV má dva sloupce `from;to`. Cíl pole piš s konečným názvem
 tabulky. Položky, které se v reportu nepoužívají, skript vypíše jako `POZOR` (překlep, nebo už přejmenováno).
 `fields` ukáže, jaká pole report používá. Odkazy, které v modelu neexistují, najde pbip_audit.
+
+**Míry uložené v reportu** (report-level, `reportExtensions.json`) se přepíší taky: tabulka, název, DAX i uložené odkazy.
+Skript vypíše každý změněný výraz před a po. Texty v uvozovkách, komentáře a proměnné nechá být. Odkaz bez tabulky
+(`[Pole]`) přepíše jen u měr; když může jít o sloupec, nechá ho a vypíše `POZOR`.
 
 Hierarchie a úrovně hierarchií se přejmenují jen se změnou tabulky. Vlastní popisky polí ve vizuálu (`displayName`) zůstávají.
 
@@ -100,9 +104,15 @@ Existující skupiny nemění. Po zápisu v Desktopu ověř výběr ve sliceru: 
 | `empty` | vizuály bez polí (kromě textů, obrázků, tvarů a tlačítek) | ano |
 | `groups` | skupiny bez vizuálů | ano |
 | `bookmarks` | bookmarky na neexistující stránku | ano, včetně záznamu v `bookmarks.json` |
-| `bookmarks` | bookmarky s odkazy na neexistující vizuály | jen vypíše |
+| `bookmarks` | odkazy na neexistující stránky, vizuály a skupiny uvnitř bookmarků | ano, bookmark zůstane a odkaz se odebere |
+| `pages` | stránky bez jediného vizuálu a osiřelé složky stránek | ano, včetně záznamu v `pages.json` |
+| `customvisuals` | custom visuals z AppSource, které žádný vizuál nepoužívá | ano, registrace v `report.json` |
+| `customvisuals` | organizační custom visuals, které vypadají nepoužitě | jen vypíše |
+| `measures` | míry uložené v reportu, které nepoužívá žádný vizuál, filtr, bookmark ani jiná použitá míra reportu | ano |
 
-Skrytý vizuál, na který odkazuje bookmark, a skrytý slicer (filtruje stránku) zůstanou vždy.
+Skrytý vizuál, na který odkazuje bookmark, a skrytý slicer (filtruje stránku) zůstanou vždy. Stejně tak prázdná stránka, na kterou vede tlačítko, tooltip nebo bookmark, stránka
+s obrázkem na pozadí a poslední stránka reportu. `--delete all` zapne všechny kategorie. Bookmarky, na které nevede žádné
+tlačítko, skript nemaže: uživatel je může otevírat z podokna Záložky. Stránka, kterou vyprázdní až tento běh, se nabídne při dalším.
 
 ## Testy
 

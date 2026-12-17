@@ -174,7 +174,7 @@ def nepouzita_pole(p: Projekt):
     """Viditelná pole, která nepoužívá žádný vizuál, míra, vztah ani řazení – kandidáti ke skrytí (méně šumu pro uživatele i AI)."""
     pouzite = {(t, n) for t, n in p.pouzita_pole()}
     mira_tab = {m.nazev: m.tabulka for m in p.miry}
-    for m in p.miry:
+    for m in p.miry + p.miry_reportu:
         miry, sloupce = dax_odkazy(m.dax)
         pouzite |= sloupce | {(mira_tab.get(x, ""), x) for x in miry}
     for s in p.sloupce:
@@ -270,21 +270,25 @@ def kolize_nazvu(p: Projekt):
 
 @kontrola
 def rozbite_odkazy_v_dax(p: Projekt):
-    miry = {m.nazev for m in p.miry}
+    miry_modelu = {m.nazev for m in p.miry}
     sloupce = {(s.tabulka, s.nazev) for s in p.sloupce}
     tabulky = {t.nazev for t in p.tabulky}
+    z_reportu = p.miry_reportu if p.tabulky else []                             # u tenkého reportu není s čím porovnat
     out = []
-    for m in p.miry:
+    for m in p.miry + z_reportu:
+        report = any(m is x for x in z_reportu)                                 # míra modelu na míry reportu nevidí
+        miry = miry_modelu | {x.nazev for x in z_reportu} if report else miry_modelu
+        oblast, kde = ("report", f"{m.tabulka}{m.plny} (report)") if report else ("model", f"{m.tabulka}{m.plny}")
         ref_m, ref_s = dax_odkazy(m.dax)
         promenne = set(re.findall(r"\bVAR\s+([A-Za-z_]\w*)", m.dax))
         promenne |= set(re.findall(r'"([^"]+)"\s*,', m.dax))   # sloupce pojmenované v SUMMARIZE / ADDCOLUMNS / SELECTCOLUMNS
         promenne |= {x for x in ref_m if re.fullmatch(r"Value\d*", x)}       # implicitní sloupce konstruktoru tabulky { ( … ) }
         for x in ref_m - miry:
             if x not in promenne and not any(x == c for _, c in sloupce):
-                out.append(Nalez("M11", "chyba", "model", f"{m.tabulka}{m.plny}", L(f"Odkaz na neexistující míru [{x}].", f"Reference to a non-existent measure [{x}]."), L("Oprav název.", "Fix the name.")))
+                out.append(Nalez("M11", "chyba", oblast, kde, L(f"Odkaz na neexistující míru [{x}].", f"Reference to a non-existent measure [{x}]."), L("Oprav název.", "Fix the name.")))
         for t, c in ref_s:
             if t in tabulky and (t, c) not in sloupce and c not in miry:
-                out.append(Nalez("M11", "chyba", "model", f"{m.tabulka}{m.plny}", L(f"Odkaz na neexistující sloupec {t}[{c}].", f"Reference to a non-existent column {t}[{c}]."), L("Oprav název.", "Fix the name.")))
+                out.append(Nalez("M11", "chyba", oblast, kde, L(f"Odkaz na neexistující sloupec {t}[{c}].", f"Reference to a non-existent column {t}[{c}]."), L("Oprav název.", "Fix the name.")))
     return out
 
 
@@ -671,7 +675,7 @@ def ols_pouzita_pole(p: Projekt):
                                    f"A visual uses {pole[0]}[{pole[1]}], which the role hides (OLS)."),
                                  L("Uživateli role vizuál ukáže chybu – udělej pro něj jinou stránku/report, nebo pole nechej viditelné.",
                                    "Users of the role see an error in the visual – give them another page/report, or keep the field visible.")))
-        for m in p.miry:
+        for m in p.miry + p.miry_reportu:
             _, ref_s = dax_odkazy(m.dax)
             zakazane = sorted(f"{t}[{c}]" for t, c in ref_s if (t, c) in skryte)
             if zakazane and (m.tabulka, m.nazev) not in skryte:
@@ -787,7 +791,7 @@ def alt_text(p: Projekt):
 def neexistujici_pole(p: Projekt):
     if not p.tabulky:
         return []
-    zname = {(s.tabulka, s.nazev) for s in p.sloupce} | {(m.tabulka, m.nazev) for m in p.miry}
+    zname = {(s.tabulka, s.nazev) for s in p.sloupce} | {(m.tabulka, m.nazev) for m in p.miry + p.miry_reportu}
     tabulky = {t.nazev for t in p.tabulky}
     ostre = p.pouzita_pole(bez_selektoru=True)
     out = [Nalez("R11", "chyba", "report", ", ".join(kde[:3]), L(f"Vizuál odkazuje na neexistující pole {t}[{c}].", f"Visual references a non-existent field {t}[{c}]."),
@@ -807,8 +811,8 @@ def slicer_bez_vztahu(p: Projekt):
         return []
     zapojene = {v.tabulka_z for v in p.vztahy if v.aktivni} | {v.tabulka_do for v in p.vztahy if v.aktivni}
     tabulky = {t.nazev: t for t in p.tabulky}
-    miry = {(m.tabulka, m.nazev) for m in p.miry}                                # míra ve filtru sliceru není to, co slicer vybírá
-    cte_mira = {t for m in p.miry for t, _ in dax_odkazy(m.dax)[1]}              # odpojená tabulka, kterou čtou míry = nejspíš záměr
+    miry = {(m.tabulka, m.nazev) for m in p.miry + p.miry_reportu}               # míra ve filtru sliceru není to, co slicer vybírá
+    cte_mira = {t for m in p.miry + p.miry_reportu for t, _ in dax_odkazy(m.dax)[1]}  # odpojená tabulka, kterou čtou míry = nejspíš záměr
     out = []
     for v in p.vizualy:
         if v.typ != "slicer" or v.skryty:

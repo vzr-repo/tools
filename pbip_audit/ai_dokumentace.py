@@ -87,6 +87,12 @@ def main():
             if not r.filtry and not r.ols_tabulky and not r.ols_sloupce:
                 md.append(L("- bez omezení", "- no restrictions"))
             md.append("")
+    if p.miry_reportu:
+        md += ["", L("## Míry reportu (report-level, v modelu nejsou)", "## Report-level measures (not in the model)"), ""]
+        for m in p.miry_reportu:
+            md.append(f"- **{m.tabulka}[{m.nazev}]**{skryta if m.skryta else ''} – {m.popis or bez_popisu}")
+            if not a.bez_dax:
+                md += ["  ```dax", "  " + m.dax.replace("\n", "\n  "), "  ```"]
     md += ["", L("## Stránky reportu", "## Report pages"), ""]
     for s in p.stranky:
         vv = [v for v in p.vizualy if v.stranka == s.nazev and not v.skryty and v.pole()]

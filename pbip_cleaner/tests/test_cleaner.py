@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from cleaner import main  # noqa: E402
+from pbir import rewrite_dax  # noqa: E402
 
 SCH = "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json"
 
@@ -255,3 +256,129 @@ def test_replace_visuals_table_to_matrix(rep):
     assert [p["queryRef"] for p in v["query"]["queryState"]["Values"]["projections"]] == ["Sales.Revenue"]
     assert v["objects"]["columnWidth"][0]["selector"]["metadata"] == "Sales.Region"
     assert v["visualContainerObjects"]["title"][0]["properties"]["text"] == lit("Sales")
+
+
+# ---------------------------------------------------------------- report-level measures, cleanup of pages / custom visuals
+def definition(rep):
+    return rep / "Sales.Report/definition"
+
+
+def jload(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def add_measures(rep, *measures):
+    write(definition(rep) / "reportExtensions.json", {"name": "extension", "entities": [{"name": "Sales", "measures": [
+        {"name": n, "dataType": "Double", "expression": e, **x} for n, e, x in measures]}]})
+
+
+def use_measure(rep, name):
+    f = definition(rep) / "pages/p1/visuals/tb1/visual.json"
+    d = jload(f)
+    d["visual"]["query"]["queryState"]["Values"]["projections"].append(
+        {"field": {"Measure": {"Expression": {"SourceRef": {"Schema": "extension", "Entity": "Sales"}}, "Property": name}},
+         "queryRef": f"Sales.{name}", "nativeQueryRef": name})
+    write(f, d)
+
+
+def test_rewrite_dax():
+    tables, fields = {"Sales": "Fact Sales", "Date": "Kalendář"}, {("Sales", "Region"): ("Geo", "Area"), ("Sales", "Rev"): ("Fact Sales", "Net")}
+    def go(dax):
+        return rewrite_dax(dax, tables, fields, {"Rev": "Net"})
+    assert go("SUM ( Sales[Amount] )") == "SUM ( 'Fact Sales'[Amount] )"
+    assert go("'Sales'[Region] & sales[region]") == "Geo[Area] & Geo[Area]"
+    assert go("COUNTROWS ( Sales ) + [Rev]") == "COUNTROWS ( 'Fact Sales' ) + [Net]"
+    assert go('"Sales[Region]" & [Other] // Sales[Region]') == '"Sales[Region]" & [Other] // Sales[Region]'
+    assert go("DATE ( 2025, 1, 1 ) + MAX ( 'Date'[Date] )") == "DATE ( 2025, 1, 1 ) + MAX ( 'Kalendář'[Date] )"
+    assert go("VAR Sales = 1\nRETURN\n[Rev] + Sales") == "VAR Sales = 1\nRETURN\n[Net] + Sales"
+    assert go("MySales[Region] + Sales2[Rev]") == "MySales[Region] + Sales2[Rev]"
+    assert rewrite_dax("[a]]b]", {}, {}, {"a]b": "c]"}) == "[c]]]"
+
+
+def test_remap_report_measures(rep, capsys):
+    add_measures(rep, ("Share", "DIVIDE ( [Revenue], SUM ( Sales[Region] ) )",
+                       {"references": {"measures": [{"entity": "Sales", "name": "Revenue"}]}}),
+                 ("Odd", "SUMX ( Sales, [Region] )", {}))
+    use_measure(rep, "Share")
+    before = (definition(rep) / "reportExtensions.json").read_bytes()
+    args = ["remap", "--rename", "Sales[Region]=Geo[Area]", "--rename", "Sales[Revenue]=Prodej[Net]",
+            "--rename", "Sales[Share]=Prodej[Podil]", "--rename", "Sales=Prodej"]
+    run(rep, *args)
+    assert (definition(rep) / "reportExtensions.json").read_bytes() == before
+    capsys.readouterr()
+    run(rep, *args, "--apply")
+    out = capsys.readouterr().out
+    assert "POZOR: mira reportu [Odd]: [Region]" in out and "se v reportu nepouziva" not in out
+    entity, = jload(definition(rep) / "reportExtensions.json")["entities"]
+    share, odd = entity["measures"]
+    assert entity["name"] == "Prodej" and share["name"] == "Podil"
+    assert share["expression"] == "DIVIDE ( [Net], SUM ( Geo[Area] ) )"
+    assert share["references"]["measures"] == [{"entity": "Prodej", "name": "Net"}]
+    assert odd["expression"] == "SUMX ( Prodej, [Region] )"
+    ref = load(rep, "p1", "tb1")["visual"]["query"]["queryState"]["Values"]["projections"][-1]["field"]["Measure"]
+    assert ref == {"Expression": {"SourceRef": {"Schema": "extension", "Entity": "Prodej"}}, "Property": "Podil"}
+
+
+def test_cleanup_measures(rep):
+    add_measures(rep, ("Shown", "[Helper] * 2", {}), ("Helper", "1", {}), ("Dead", "[Shown] + 1", {}))
+    use_measure(rep, "Shown")
+    run(rep, "cleanup", "--delete", "measures", "--apply")
+    f = definition(rep) / "reportExtensions.json"
+    assert [m["name"] for m in jload(f)["entities"][0]["measures"]] == ["Shown", "Helper"]
+    add_measures(rep, ("Dead", "1", {}))
+    run(rep, "cleanup", "--delete", "measures", "--apply")
+    assert not f.exists()
+
+
+def test_cleanup_pages(rep, capsys):
+    d = definition(rep)
+    for pid, extra in (("e1", {}), ("e2", {}), ("e3", {"objects": {"background": [{"properties": {"image": {"image": {}}}}]}}), ("e4", {})):
+        write(d / "pages" / pid / "page.json", {"name": pid, "displayName": pid, **extra})
+    (d / "pages" / "rogue").mkdir()
+    write(d / "pages" / "pages.json", {"pageOrder": ["e1", "p1", "e2", "p2", "e3", "e4"], "activePageName": "e1"})
+    write(d / "pages/p1/visuals/btn/visual.json", {"name": "btn", "visual": {"visualType": "actionButton", "visualContainerObjects": {
+        "visualLink": [{"properties": {"navigationSection": lit("e2")}}]}}})
+    write(d / "bookmarks" / "bm4.bookmark.json", {"name": "bm4", "explorationState": {"activeSection": "e4", "sections": {}}})
+    run(rep, "cleanup")
+    assert (d / "pages/e1").exists()
+    run(rep, "cleanup", "--delete", "pages", "--apply")
+    assert jload(d / "pages/pages.json") == {"pageOrder": ["p1", "e2", "p2", "e3", "e4"], "activePageName": "p1"}
+    assert not (d / "pages/e1").exists() and not (d / "pages/rogue").exists()
+    assert list((rep / "_pbip_cleaner_backup").rglob("e1/page.json"))
+
+
+def test_cleanup_keeps_last_page(tmp_path):
+    d = tmp_path / "X.Report/definition"
+    for pid in ("a", "b"):
+        write(d / "pages" / pid / "page.json", {"name": pid})
+    write(d / "pages/pages.json", {"pageOrder": ["a", "b"]})
+    main(["cleanup", str(tmp_path), "--delete", "all", "--apply"])
+    assert jload(d / "pages/pages.json")["pageOrder"] == ["a"] and (d / "pages/a").exists()
+
+
+def test_cleanup_bookmark_references(rep):
+    f = definition(rep) / "bookmarks/bm1.bookmark.json"
+    d = jload(f)
+    d["explorationState"]["sections"]["p1"]["visualContainerGroups"] = {"gone": {"isHidden": True}}
+    d["explorationState"]["sections"]["pOld"] = {"visualContainers": {}}
+    d["options"] = {"targetVisualNames": ["hid2", "ghost"]}
+    write(f, d)
+    run(rep, "cleanup", "--delete", "bookmarks", "--apply")
+    d = jload(f)
+    assert d["explorationState"]["sections"] == {"p1": {"visualContainers": {"hid2": {"singleVisual": {}}}, "visualContainerGroups": {}}}
+    assert d["options"]["targetVisualNames"] == ["hid2"]
+    d["options"]["targetVisualNames"] = ["ghost"]  # nothing left: leave it, an empty list could mean "all visuals"
+    write(f, d)
+    run(rep, "cleanup", "--delete", "bookmarks", "--apply")
+    assert jload(f)["options"]["targetVisualNames"] == ["ghost"]
+
+
+def test_cleanup_custom_visuals(rep, capsys):
+    f = definition(rep) / "report.json"
+    write(f, {**jload(f), "publicCustomVisuals": ["used1", "dead1"], "organizationCustomVisuals": [{"name": "org1", "path": "x"}]})
+    write(definition(rep) / "pages/p1/visuals/cv/visual.json", {"name": "cv", "visual": {"visualType": "used1",
+          "query": {"queryState": {"V": {"projections": [col("Sales", "Region")]}}}}})
+    run(rep, "cleanup", "--delete", "customvisuals", "--apply")
+    d = jload(f)
+    assert d["publicCustomVisuals"] == ["used1"] and len(d["organizationCustomVisuals"]) == 1 and "filterConfig" in d
+    assert "org1" in capsys.readouterr().out
