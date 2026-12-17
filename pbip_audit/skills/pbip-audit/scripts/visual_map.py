@@ -5,7 +5,8 @@
 
 Výstup: visual_map_<nazev>.csv (oddělovač ;, UTF-8 s BOM – otevře se v Excelu). Názvy sloupců jsou v obou jazycích stejné,
 aby na ně šlo navázat v Power Query. AuditObject je umístění vizuálu zapsané jako v audit_<nazev>.csv, MapNumber je číslo
-na plánku stránek v HTML, FieldsByRole skutečná pole podle rolí. Titulek z míry nebo výrazu se nevyhodnocuje, vypíše se jako výraz. Projekt se nemění.
+na plánku stránek v HTML, FieldsByRole skutečná pole podle rolí. VisualLabel je čitelný popisek k ID: titulek, text
+v poli nebo na tlačítku, jinak názvy polí. PageFolder a VisualFolder jsou složky na disku (smí se jmenovat jinak než ID). Titulek z míry nebo výrazu se nevyhodnocuje, vypíše se jako výraz. Projekt se nemění.
 """
 from __future__ import annotations
 
@@ -25,7 +26,8 @@ POPIS_EN = """Inventory of all visuals of a report -> CSV: page, type, title, fi
 
 Output: visual_map_<name>.csv (; delimiter, UTF-8 with BOM – opens in Excel). Column names are the same in both languages so
 Power Query can rely on them. AuditObject is the location as written in audit_<name>.csv, MapNumber is the number on the page
-map in the HTML report, FieldsByRole the actual fields by role. A title from a measure or expression is not evaluated, it is exported as the expression. The project
+map in the HTML report, FieldsByRole the actual fields by role. VisualLabel is a readable label for the ID: the title, the text
+of a text box or button, otherwise field names. PageFolder and VisualFolder are the folders on disk (may differ from the ID). A title from a measure or expression is not evaluated, it is exported as the expression. The project
 is not changed.
 """
 
@@ -33,7 +35,7 @@ is not changed.
 SLOUPCE = ("ReportName", "PageOrder", "PageID", "PageName", "PageHidden", "VisualID", "VisualDisplayName", "VisualType", "VisualTitle",
            "TitleSource", "TitleExpression", "TitleShown", "VisualHidden", "ParentGroupID", "ProjectedFields", "ReferencedFields",
            "X", "Y", "Z", "Width", "Height", "SourceFile",
-           "AuditObject", "MapNumber", "PageX", "PageY", "HiddenByGroup", "FieldsByRole")
+           "AuditObject", "MapNumber", "PageX", "PageY", "HiddenByGroup", "FieldsByRole", "VisualLabel", "PageFolder", "VisualFolder")
 
 
 def _js(x) -> str:
@@ -108,7 +110,8 @@ def radky(p):
                 *(pos.get(k, "") for k in ("x", "y", "z", "width", "height")),
                 soubor.relative_to(p.report_dir.parent).as_posix(),             # bez cesty na disku – CSV se posílá dál
                 str(p.kde(v)), klic.get((v.stranka, v.nazev), "-").split("-")[1], round(px, 2), round(py, 2),
-                any(s.skryty for s in p.skupiny(v)), _js(_role(v))), strict=True))
+                any(s.skryty for s in p.skupiny(v)), _js(_role(v)),
+                v.popisek, st.slozka.name if st.slozka else "", v.cesta.parent.name if v.cesta else ""), strict=True))
 
 
 def export(p, slozka) -> Path:

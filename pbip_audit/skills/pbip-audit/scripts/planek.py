@@ -26,7 +26,7 @@ color:var(--text-primary);background:var(--code);border:1px solid var(--border);
 .vz i{font-style:normal;font-weight:700}.vz.mini{padding:0 2px}.vz.mini span{display:none}
 .vz:hover,.vz:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
 .vz.sel{outline:3px solid var(--accent);outline-offset:-1px;z-index:9}tr.sel td{background:var(--accent-soft)}table.t tr.sel .nr{color:var(--text-primary)}
-table.vt td{vertical-align:top}table.vt .nic{color:var(--text-muted)}table.vt code{white-space:nowrap}table.vt .dot{margin-right:6px}
+.sid{font-size:13px;margin:0 0 10px;overflow-wrap:anywhere}table.vt td{vertical-align:top}table.vt .nic{color:var(--text-muted)}table.vt code{white-space:nowrap}table.vt .dot{margin-right:6px}
 table.vt .nal{display:flex;margin:0 0 4px}.nr{font:inherit;font-weight:700;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;min-width:24px;text-align:left}
 details.zb>summary{cursor:pointer;color:var(--text-secondary);font-size:14px;padding:10px 0}
 @media print{.vz{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
@@ -104,6 +104,8 @@ def html_planky(p, nalezy, klic: dict[tuple[str, str], str]) -> str:
                  + (f"<span class='badge'>{L('skrytá stránka', 'hidden page')}</span>" if st.skryta else "")
                  + f"<span class='c'>{tvar(len(vizualy), 'vizuál', 'vizuály', 'vizuálů', 'visual', 'visuals')} · "
                    f"{tvar(pocet, 'nález', 'nálezy', 'nálezů', 'finding', 'findings')}</span></summary><div class='body'>")
+        slozka = f" · {L('složka', 'folder')} <code>{e(st.slozka.name)}</code>" if st.slozka and st.slozka.name != st.nazev else ""
+        h.append(f"<div class='sec sid'>{L('ID stránky', 'Page ID')} <code>{e(st.nazev)}</code>{slozka}</div>")
         for n in ke_strance:
             h.append(f"<div class='sec' style='display:flex;gap:8px;margin:0 0 8px'>{tecka(n.uroven)}<span><strong>{n.kod}</strong> {e(n.popis)}</span></div>")
         n_skr = sum(skryty.values())
@@ -138,7 +140,7 @@ def html_planky(p, nalezy, klic: dict[tuple[str, str], str]) -> str:
                 tr.append("deko")
             if w * px / cw < 60 or vys * px / cw < 34:
                 tr.append("mini")
-            jmeno = _nazev(v) or v.typ
+            jmeno = _nazev(v) or v.popisek or v.typ
             popis = f"{cislo} · {jmeno} · {v.typ} · ID {vid}" + (f" · {kody}" if kody else "")
             h.append(f"<button type='button' id='b-{k}' class='{' '.join(tr)}' style='{styl(x, y, w, vys)}' title='{e(popis)}' aria-label='{e(popis)}'>"
                      f"<b>{cislo} <i>{e(jmeno)}</i></b><span class='id'>{e(vid)}</span>" + (f"<span>{kody}</span>" if kody else "") + "</button>")
@@ -147,9 +149,8 @@ def html_planky(p, nalezy, klic: dict[tuple[str, str], str]) -> str:
         # --- tabulka
         def radek(v):
             k, nn = klic[(v.stranka, v.nazev)], podle.get((v.stranka, v.nazev), [])
-            pole = sorted({c for _, c in v.pole(True)})
             jmeno = e(_nazev(v)) or f"<span class='nic'>{L('bez titulku', 'no title')}</span>" + (
-                f"<div class='nic'>{e(', '.join(pole[:3]))}{' …' if len(pole) > 3 else ''}</div>" if pole else "")
+                f"<div class='nic'>{e(v.popisek)}</div>" if v.popisek else "")
             nal = "".join(f"<div class='nal'>{tecka(n.uroven)}<span><a href='#g-{n.uroven}-{n.oblast}-{n.kod}' data-open='g-{n.uroven}-{n.oblast}-{n.kod}' "
                           f"title='{e(NADPISY.get(n.kod, n.kod))}' style='color:inherit'><strong>{n.kod}</strong></a> {e(n.popis)}</span></div>" for n in nn)
             return (f"<tr id='r-{k}'><td><button type='button' class='nr' data-plan='{k}' aria-label='{L('Ukázat na plánku', 'Show on the map')} {k.split('-')[1]}'>"

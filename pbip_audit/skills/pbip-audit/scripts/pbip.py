@@ -126,6 +126,33 @@ class Vizual:
                 return "=" + text["Measure"].get("Property", "")
         return ""
 
+    @property
+    def popisek(self) -> str:
+        """Podle čeho vizuál pozná člověk: titulek ([Míra], když je z míry), jméno skupiny, text v poli nebo na tlačítku, jinak názvy polí."""
+        vis = self.data.get("visual") or {}
+        if self.titulek:
+            t = f"[{self.titulek[1:]}]" if self.titulek.startswith("=") else self.titulek.replace("''", "'")
+        elif "visualGroup" in self.data:
+            t = self.data["visualGroup"].get("displayName") or ""
+        else:
+            t, objekty = "", vis.get("objects") or {}
+            vl = [x.get("properties") or {} for klic in ("general", "text") for x in objekty.get(klic) or []]
+            if vis.get("visualType") == "textbox":
+                t = " ".join("".join(str(r.get("value") or "") for r in o.get("textRuns") or [] if isinstance(r, dict))
+                             for x in vl if isinstance(x.get("paragraphs"), list) for o in x["paragraphs"])
+            elif not vis.get("query"):                                           # tlačítko, tvar
+                for vyraz in (x["text"].get("expr") or {} for x in vl if isinstance(x.get("text"), dict)):
+                    if "Literal" in vyraz:
+                        t = str(vyraz["Literal"].get("Value") or "").strip("'").replace("''", "'")
+                    elif "Measure" in vyraz:
+                        t = f"[{vyraz['Measure'].get('Property', '')}]"
+                    if t.strip():
+                        break
+            if not t.strip():
+                t = ", ".join(dict.fromkeys(c for _, c in _najdi_pole(vis.get("query") or {})))
+        t = " ".join(t.split())
+        return t if len(t) <= 80 else t[:79].rstrip() + "…"
+
     def pole(self, bez_selektoru: bool = False) -> set[tuple[str, str]]:
         """Pole modelu, na která vizuál odkazuje (data, filtry, podmíněné formátování): {(Tabulka, Pole)}.
         bez_selektoru=True vynechá selektory formátování (barva konkrétní hodnoty) – ty po smazání pole jen osiří, nic nerozbijí."""
@@ -134,12 +161,13 @@ class Vizual:
 
 @dataclass
 class Stranka:
-    nazev: str                  # interní název (složka / name)
+    nazev: str                  # ID stránky: „name“ v page.json, na to odkazují záložky a tlačítka
     zobrazeny: str
     sirka: int
     vyska: int
     skryta: bool
     data: dict = field(repr=False, default_factory=dict)
+    slozka: Path | None = None  # složka stránky, smí se jmenovat jinak než ID
 
 
 @dataclass
@@ -556,15 +584,25 @@ class Projekt:
         self.miry_reportu: list[Mira] = []                                      # report-level míry – nejsou v modelu, proto mimo self.miry
         if (pages / "pages.json").exists():
             self.format_reportu = "PBIR"
-            poradi = _json(pages / "pages.json").get("pageOrder", []) or sorted(p.name for p in pages.iterdir() if p.is_dir())
-            for st in poradi:
-                if not (pages / st / "page.json").exists():
+            # ID je „name“ uvnitř souboru: složky stránek i vizuálů jde přejmenovat na něco čitelného
+            slozky: dict[str, tuple[Path, dict]] = {}
+            for f in sorted(pages.glob("*/page.json"), key=lambda f: f.parent.name):
+                d = _json(f)
+                st = d.get("name") or f.parent.name
+                slozky[f.parent.name if st in slozky else st] = (f.parent, d)
+            for st in _json(pages / "pages.json").get("pageOrder", []) or list(slozky):
+                if st not in slozky:
                     continue
-                d = _json(pages / st / "page.json")
+                slozka, d = slozky[st]
                 self.stranky.append(Stranka(st, d.get("displayName", st), int(d.get("width", 0)), int(d.get("height", 0)),
-                                            d.get("visibility") == "HiddenInViewMode", d))
-                for f in sorted((pages / st / "visuals").glob("*/visual.json")):
-                    self.vizualy.append(Vizual(st, f.parent.name, _json(f), f))
+                                            d.get("visibility") == "HiddenInViewMode", d, slozka))
+                videna = set()
+                for f in sorted((slozka / "visuals").glob("*/visual.json")):
+                    vd = _json(f)
+                    jmeno = vd.get("name") or f.parent.name
+                    jmeno = f.parent.name if jmeno in videna else jmeno           # zkopírovaná složka se stejným „name“
+                    videna.add(jmeno)
+                    self.vizualy.append(Vizual(st, jmeno, vd, f))
             for f in sorted((self.report_dir / "definition" / "bookmarks").glob("*.bookmark.json")):
                 d = _json(f)
                 self.zalozky.append(Zalozka(d.get("name", f.stem), d.get("displayName", ""),

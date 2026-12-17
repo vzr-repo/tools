@@ -932,6 +932,49 @@ def test_visual_map(tmp_path, monkeypatch):
     assert a["SourceFile"] == "Mini.Report/definition/pages/s1/visuals/a/visual.json"           # bez cesty na disku
     assert {n.objekt for n in spust(p) if n.kod == "R10"} <= {x["AuditObject"] for x in r.values()}
 
+    assert (a["VisualLabel"], graf["VisualLabel"], sk["VisualLabel"]) == ("Tržby; O'Neil", "[Tržby]", "sk")
+    assert (a["PageFolder"], a["VisualFolder"]) == ("s1", "a")
+
+
+def test_popisek_vizualu():
+    """Vizuál bez titulku má jen ID, popisek proto bere text nebo pole."""
+    from pbip import Vizual
+    lit = lambda h: {"expr": {"Literal": {"Value": h}}}
+    popisek = lambda v: Vizual("s", "v", v).popisek
+    odstavce = [{"textRuns": [{"value": "Rozpočet "}, {"value": "města"}]}, {"textRuns": [{"value": "2026"}]}]
+    assert popisek({"visual": {"visualType": "textbox", "objects": {"general": [{"properties": {"paragraphs": odstavce}}]}}}) == "Rozpočet města 2026"
+    assert popisek({"visual": {"visualType": "actionButton", "objects": {"text": [
+        {"properties": {"show": lit("true")}}, {"properties": {"text": lit("'O''Neil'")}, "selector": {"id": "default"}}]}}}) == "O'Neil"
+    data = {"query": {"queryState": {"X": {"projections": [{"field": sloupec_ref("Obce", "Obec")}]},
+                                     "Y": {"projections": [{"field": sloupec_ref("Prodej", "Tržby", "Measure")}]}}}}
+    assert popisek({"visual": {"visualType": "barChart", **data}}) == "Obec, Tržby"
+    assert popisek({"visual": {"visualType": "shape"}}) == "" and popisek({"visualGroup": {"displayName": "Filtry"}}) == "Filtry"
+    dlouhy = popisek({"visualGroup": {"displayName": "x" * 200}})
+    assert len(dlouhy) == 80 and dlouhy.endswith("…")
+
+
+def test_prejmenovane_slozky_stranek_a_vizualu(tmp_path):
+    """Složky smí mít čitelná jména, ID je „name“ uvnitř souboru. Dřív audit takové stránky tiše přeskočil."""
+    import planek
+    from visual_map import radky
+    pbip = pbir_projekt(tmp_path)
+    pages = next(tmp_path.rglob("definition/pages"))
+    for f in pages.glob("*/page.json"):
+        zapis(f, {"name": f.parent.name, **json.loads(f.read_text(encoding="utf-8"))})
+    for f in pages.glob("*/visuals/*/visual.json"):
+        zapis(f, {"name": f.parent.name, **json.loads(f.read_text(encoding="utf-8"))})
+    klic = lambda nn: sorted((n.kod, str(n.objekt), str(n.popis)) for n in nn)
+    pred = Projekt(pbip)
+    nalezy = klic(spust(pred))
+    for d in [*pages.glob("*/visuals/*"), *(x for x in pages.iterdir() if x.is_dir())]:
+        d.rename(d.with_name("citelne-" + d.name))
+    po = Projekt(pbip)
+    assert pred.vizualy and [(v.stranka, v.nazev) for v in po.vizualy] == [(v.stranka, v.nazev) for v in pred.vizualy]
+    assert klic(spust(po)) == nalezy
+    r = next(iter(radky(po)))
+    assert r["PageFolder"] == "citelne-" + r["PageID"] and r["VisualFolder"] == "citelne-" + r["VisualID"]
+    h = planek.html_planky(po, spust(po), planek.klice(po))
+    assert f"ID stránky <code>{r['PageID']}</code>" in h and f"<code>citelne-{r['PageID']}</code>" in h
 
 def test_role_poli():
     from pbip import Vizual

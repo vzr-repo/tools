@@ -53,7 +53,7 @@ a copy with roles) and on synthetic tests. Tests: `python -m pytest pbip_audit/t
 | `dax.py` | static DAX analysis (function calls, arguments) and mechanical rewrites for checks D… | – |
 | `vykon.py` | performance checks (P…, D14, D16, M25–M27, R15) and the generator of `runtime_checks_<name>.dax` | – |
 | `html_report.py` | graphical HTML report (called by `audit.py --html`) | – |
-| `visual_map.py <project>` | inventory of all visuals: page, type, title, fields by role, position, hidden; joins to the findings via `AuditObject` (same as `audit.py --visual-map`) | `visual_map_<name>.csv` |
+| `visual_map.py <project>` | inventory of all visuals: page, ID, readable label (`VisualLabel`), type, title, fields by role, position, hidden, folders on disk; joins to the findings via `AuditObject` (same as `audit.py --visual-map`) | `visual_map_<name>.csv` |
 | `planek.py` | page map with findings for the HTML report | – |
 
 Run the commands below from the folder **above** `pbip_audit` (repo root / unzipped zip). If you are already inside
