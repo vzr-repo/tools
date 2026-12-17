@@ -1162,3 +1162,18 @@ def test_zavrena_konzole_neshodi_audit(tmp_path):
                        encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
     assert {f.name for f in (tmp_path / "out").iterdir()} == ocekavane and any(n.endswith(".html") for n in ocekavane)
     assert r.returncode == ok.returncode and "Traceback" not in r.stderr
+
+
+@pytest.mark.parametrize("volby,ceka", [
+    (["--html"], {"audit_X.html": False}), (["--motiv", "vanoce"], {"audit_X.html": True}),
+    (["--html", "--motiv", "vanoce"], {"audit_X.html": False, "audit_X_vanoce.html": True}),
+    (["--html", "--theme", "christmas", "--lang", "en"], {"audit_X.html": False, "audit_X_christmas.html": True})])
+def test_html_a_motiv_vytvori_oba_vzhledy(tmp_path, volby, ceka):
+    import subprocess
+    projekt = tmp_path / "X"
+    zapis(projekt / "X.Report/definition/pages/pages.json", {"pageOrder": ["p1"]})
+    zapis(projekt / "X.Report/definition/pages/p1/page.json", {"name": "p1", "displayName": "P1", "width": 1280, "height": 720})
+    skript = Path(__file__).resolve().parents[1] / "audit.py"
+    r = subprocess.run([sys.executable, str(skript), str(projekt), "--vystup", str(tmp_path / "out"), *volby], capture_output=True, text=True,
+                       encoding="utf-8")
+    assert {f.name: "vn-zavej" in f.read_text(encoding="utf-8") for f in (tmp_path / "out").glob("*.html")} == ceka, r.stderr

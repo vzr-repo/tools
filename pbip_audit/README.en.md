@@ -104,7 +104,12 @@ the skill runs the scripts with `--lang en`.
 /plugin install pbip-audit@vzr-tools
 ```
 
-Update: `/plugin marketplace update vzr-tools` (or turn on auto-update for the marketplace).
+Update: run both commands in a terminal and restart Claude Code. Or turn on auto-update for the `vzr-tools` marketplace in `/plugin`.
+
+```
+claude plugin marketplace update vzr-tools
+claude plugin update pbip-audit@vzr-tools
+```
 
 **Other tools.** The skill uses the open [Agent Skills](https://agentskills.io) format, which Codex, Gemini CLI, GitHub Copilot
 and Cursor read too. Unzip the download and run:
@@ -293,7 +298,7 @@ The one thing Python can't write meaningfully is the **narrative summary for the
 their reporting). Without it the HTML shows a ready-made AI prompt; add the AI's text (or your own, Markdown) with
 `--summary summary.md`.
 
-🎄 `--theme christmas` gives the HTML report a Christmas look (lights, snow, a winter scene). Content, numbers and severity
+🎄 `--theme christmas` gives the HTML report a Christmas look, `--html --theme christmas` makes both (`audit_X.html` and `audit_X_christmas.html`) (lights, snow, a winter scene). Content, numbers and severity
 colours stay the same; without the switch you get the regular look.
 
 **How the RLS check computes reach:** a role filter travels only along active relationships, from the one side to the

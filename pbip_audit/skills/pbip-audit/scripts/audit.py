@@ -10,7 +10,7 @@ stabilním id), dax_<nazev>.md (navržené přepisy měr před / po, jsou-li), r
 k ručnímu spuštění v DAX Studiu) a s --html grafický audit_<nazev>.html.
 --html       samostatný HTML report (metriky, nálezy podle závažnosti a oblasti, doporučení, Jak pokračovat).
 --shrnuti    text (Markdown) slovního shrnutí do HTML – typicky od AI; bez něj je v HTML hotový prompt.
---motiv      vanoce = HTML report ve vánočním vzhledu (obsah je stejný); zapne i --html.
+--motiv      vanoce = HTML report ve vánočním vzhledu (obsah je stejný). S --html vzniknou oba: audit_<nazev>.html a audit_<nazev>_vanoce.html.
 
 --nastaveni  JSON klienta: glosář termínů (M23), rodiny měr (M24), prahy kontrol rychlosti a výjimky (potlačené nálezy s důvodem) – viz
              nastaveni_priklad.json.
@@ -238,7 +238,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument(*jazyk.volby("--shrnuti", "--summary"), dest="shrnuti", metavar="MD", help=L("text shrnutí (např. od AI) do HTML reportu",
                                                                                      "summary text (e.g. from an AI) for the HTML report"))
     ap.add_argument(*jazyk.volby("--motiv", "--theme"), dest="motiv", choices=["vanoce", "christmas"],
-                    help=L("vzhled HTML reportu: vanoce (obsah je stejný, zapne i --html)", "HTML report look: christmas (same content, turns on --html)"))
+                    help=L("vánoční vzhled HTML reportu (obsah je stejný); spolu s --html vzniknou oba vzhledy",
+                           "Christmas look of the HTML report (same content); together with --html you get both looks"))
     ap.add_argument(*jazyk.volby("--nastaveni", "--settings"), dest="nastaveni", metavar="JSON", help=L("JSON klienta: terminy, rodiny, vyjimky", "client JSON: terms, families, exceptions"))
     ap.add_argument("--baseline", metavar="CSV", help=L("CSV z předchozího auditu – porovnat nové / vyřešené nálezy", "CSV of a previous audit – compare new / resolved findings"))
     ap.add_argument("--fail-on", choices=["nic", "chyba", "varovani", "none", "error", "warning"], default="nic",
@@ -397,11 +398,16 @@ def audituj(p: Projekt, a):
         from html_report import html_report
         shrnuti = Path(a.shrnuti).read_text(encoding="utf-8-sig") if getattr(a, "shrnuti", None) else ""
         stranka = html_report(p, nalezy, sk, problemy, potlacene, navrhy, zmeny, shrnuti)
+        vzhledy = {f"audit_{p.nazev}.html": stranka}
         if getattr(a, "motiv", None):
             from vanoce import ozdob
-            stranka = ozdob(stranka)
-        (out / f"audit_{p.nazev}.html").write_text(stranka, encoding="utf-8")
-        _vypis(f"-> {out / f'audit_{p.nazev}.html'}")
+            if getattr(a, "html", False):                                        # --html --motiv = oba vzhledy vedle sebe
+                vzhledy[f"audit_{p.nazev}_{L('vanoce', 'christmas')}.html"] = ozdob(stranka)
+            else:
+                vzhledy = {f"audit_{p.nazev}.html": ozdob(stranka)}
+        for soubor, obsah in vzhledy.items():
+            (out / soubor).write_text(obsah, encoding="utf-8")
+            _vypis(f"-> {out / soubor}")
     kod = 3 if problemy else exit_kod(pocty, getattr(a, "fail_on", "nic"))
     _vypis(L(f"Audit {p.nazev}: {pocty['chyba']} chyb, {pocty['varovani']} varování, {pocty['info']} info; AI skóre {sk['skore']}/100"
             + (f"; baseline: +{zmeny[0]} nových, {zmeny[1]} vyřešených" if zmeny else "")
