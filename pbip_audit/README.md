@@ -50,6 +50,7 @@ Testy: `python -m pytest pbip_audit/tests`.
 | `dax.py` | statický rozbor DAX (volání funkcí, argumenty) a mechanické přepisy pro kontroly D… | – |
 | `vykon.py` | optimalizační kontroly (P…, D14, D16, M25–M27, R15) a generátor `runtime_checks_<nazev>.dax` | – |
 | `html_report.py` | grafický HTML report (volá ho `audit.py --html`) | – |
+| `planek.py` | plánek stránek s nálezy do HTML reportu | – |
 
 Příkazy níže spouštěj ze složky **nad** `pbip_audit` (kořen repa / rozbaleného zipu). Když už jsi uvnitř složky
 `pbip_audit`, vynech `pbip_audit/` – tedy `python audit.py …`.
@@ -217,8 +218,13 @@ shoda staré a navržené míry u přepisů k ověření (členěná podle vizu�
 
 `audit_<nazev>.html` je jeden soubor bez externích zdrojů (otevřeš v prohlížeči, pošleš e-mailem, vytiskneš do PDF):
 metriky stavu, skóre AI po složkách, nálezy podle oblasti a závažnosti (filtry a hledání), doporučení u každé
-skupiny, DAX před / po a **Jak pokračovat** – pořadí kroků odvozené pravidly z nálezů (chyby → varování v modelu →
+skupiny, plánek stránek, DAX před / po a **Jak pokračovat** – pořadí kroků odvozené pravidly z nálezů (chyby → varování v modelu →
 RLS → DAX → rychlost → nejslabší složky skóre AI → report → nový audit s `--baseline`). Světlý i tmavý režim podle systému.
+
+**Plánek stránek** nakreslí každou stránku jako obdélníky vizuálů na jejich skutečných místech, s číslem, názvem, ID a barvou
+podle nejzávažnějšího nálezu. Pod ním je tabulka s názvem, typem, celým ID a nálezy; klik na vizuál ukáže řádek a naopak
+a u nálezů v seznamu je odkaz „na plánku“. Skryté vizuály zapneš tlačítkem. Kreslí se z pozic v projektu, takže neobsahuje
+data ani obrázky, jen názvy.
 
 Jediné, co Python smysluplně nenapíše, je **slovní shrnutí pro klienta** (co čísla znamenají pro jeho reporting).
 Bez něj je v HTML hotový prompt pro AI; text od AI (nebo vlastní, Markdown) přidáš `--shrnuti shrnuti.md`.

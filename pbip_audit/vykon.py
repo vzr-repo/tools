@@ -479,11 +479,11 @@ def vykon_vizualu(p: Projekt):
         if n.kod in POMALE:
             pomale[n.objekt].add(n.kod)
     for v, _, vse in r.vizualy:
-        kde = p.kde(v)
+        kde, misto = p.kde(v), ((v.stranka, v.nazev),)
         hit = [m for m in (r.miry[x] for x in sorted(vse)) if f"{m.tabulka}{m.plny}" in pomale]
         if hit:
             s = ", ".join(f"[{m.nazev}] ({'+'.join(sorted(pomale[f'{m.tabulka}{m.plny}']))})" for m in hit[:4]) + (" …" if len(hit) > 4 else "")
-            out.append(_nalez("P11", "varovani", "vykon", kde, L(f"Vizuál počítá míry s nálezem: {s}.", f"The visual evaluates measures with a finding: {s}."), 0))
+            out.append(_nalez("P11", "varovani", "vykon", kde, L(f"Vizuál počítá míry s nálezem: {s}.", f"The visual evaluates measures with a finding: {s}."), 0, mista=misto))
         tabulky = {t for t, _ in _sloupce_dotazu(v, sloupce)}
         # jen míry v datech vizuálu: míra v titulku nebo filtru se pro každou buňku nepočítá
         v_datech = {c.casefold() for _, c in _najdi_pole(v.data.get("visual", {}).get("query", {})) if c.casefold() in r.miry}
@@ -491,20 +491,20 @@ def vykon_vizualu(p: Projekt):
         if v.typ in ("pivotTable", "tableEx") and len(tabulky) > 1 and drahe:
             s = ", ".join(f"[{r.miry[x].nazev}]" for x in drahe[:3])
             out.append(_nalez("P12", "varovani", "vykon", kde, L(f"Tabulka kombinuje sloupce z {len(tabulky)} tabulek ({', '.join(sorted(tabulky))}) s drahou mírou {s}.",
-                                                                 f"The table combines columns from {len(tabulky)} tables ({', '.join(sorted(tabulky))}) with an expensive measure {s}.")))
+                                                                 f"The table combines columns from {len(tabulky)} tables ({', '.join(sorted(tabulky))}) with an expensive measure {s}."), mista=misto))
         vis = v.data.get("visual", {})
         stavy = vis.get("query", {}).get("queryState", {})
         if vis.get("showAllRoles") or any(isinstance(x, dict) and x.get("showAll") is True for x in stavy.values()):
-            out.append(_nalez("P13", "varovani", "vykon", kde, L("Vizuál zobrazuje položky bez dat.", "The visual shows items with no data.")))
+            out.append(_nalez("P13", "varovani", "vykon", kde, L("Vizuál zobrazuje položky bez dat.", "The visual shows items with no data."), mista=misto))
         filtrovane = sorted({(x.get("field") or x.get("expression") or {}).get("Measure", {}).get("Property", "") for x in _filtry(v) if x.get("filter")} - {""})
         if filtrovane:
             s = ", ".join(f"[{x}]" for x in filtrovane)
-            out.append(_nalez("P14", "varovani", "vykon", kde, L(f"Aktivní filtr vizuálu přes míru {s}.", f"Active visual filter on measure {s}.")))
+            out.append(_nalez("P14", "varovani", "vykon", kde, L(f"Aktivní filtr vizuálu přes míru {s}.", f"Active visual filter on measure {s}."), mista=misto))
     for st in p.stranky:
         objekty = [v for v in p.vizualy if v.stranka == st.nazev and not v.skryty and "visualGroup" not in v.data]
         if len(objekty) > mez["objekty"]:
             out.append(_nalez("R15", "info", "report", st.zobrazeny, L(f"Na stránce je {len(objekty)} objektů včetně tlačítek, textů a tvarů.",
-                                                                       f"The page has {len(objekty)} objects including buttons, texts and shapes.")))
+                                                                       f"The page has {len(objekty)} objects including buttons, texts and shapes."), mista=((st.nazev, ""),)))
     return out
 
 
