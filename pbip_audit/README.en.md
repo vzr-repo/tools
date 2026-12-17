@@ -128,7 +128,7 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | M08 | model | bidirectional and inactive relationships |
 | M09 | AI | technical names (underscores, camelCase) of columns, tables (tbl_, Dim/Fact) and measures (abbreviations like AOV) |
 | M10 | model | name collisions (measure = column, duplicate measure names) – Desktop won't open the project |
-| M11 | model | DAX references a non-existent measure / column |
+| M11 | model | DAX references a non-existent measure / column (also in report-level measures) |
 | M12 | AI | no table is marked as a date table (dataCategory Time) |
 | M13 | AI | generic and versioned names (Measure 23, Col1, _FINAL, v2, _old …) of measures, columns and tables |
 | M14 | AI | a table with 8+ measures, most of them outside display folders |
@@ -155,7 +155,7 @@ Levels: `chyba` = error (broken / will misbehave), `varovani` = warning (hurts u
 | R08 | report | slicers with a saved default selection |
 | R09 | report | bookmarks that change filters |
 | R10 | AI | visuals without alt text |
-| R11 | report | visuals reference a non-existent field (the visual shows an error) |
+| R11 | report | visuals reference a non-existent field (the visual shows an error); report-level measures are recognised |
 | R12 | report | report without a custom theme |
 | R13 | report | orphaned formatting (colour for a value of a deleted field) – harmless, just clutter |
 | R14 | report | slicer on a table without an active relationship (the selection filters nothing); info only when measures read the table |

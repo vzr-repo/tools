@@ -105,12 +105,29 @@ class Rozbor:
         self._refs = {k: self.odkazy(k, m.dax) for k, m in self.miry.items()}
         # vizuály: míry přímo použité (i ve filtrech, titulku a podmíněném formátování) a všechno, na čem závisí
         self.vizualy, self.pouziti = [], defaultdict(set)
+        z_reportu = self._pres_miry_reportu(p)
         for v in p.vizualy:
-            prime = {n.casefold() for _, n in v.pole(bez_selektoru=True) if n.casefold() in self.miry}
+            pole = {n.casefold() for _, n in v.pole(bez_selektoru=True)}
+            prime = {n for n in pole if n in self.miry}.union(*(z_reportu[n] for n in pole if n in z_reportu))
             vse = self.uzaver(prime)
             self.vizualy.append((v, prime, vse))
             for x in vse:
                 self.pouziti[x].add(v.typ)
+
+    def _pres_miry_reportu(self, p: Projekt) -> dict[str, set[str]]:
+        """Míra reportu (report-level) -> míry modelu, které počítá, i přes jiné míry reportu."""
+        dax = {m.nazev.casefold(): m.dax for m in p.miry_reportu}
+        out = {}
+        for n in dax:
+            hotovo, fronta, cile = {n}, [n], set()
+            while fronta:
+                sl, hole = daxlib.odkazy(dax[fronta.pop()])
+                refs = {x.casefold() for x in hole + [c for _, c in sl]}
+                cile |= {x for x in refs if x in self.miry}
+                fronta += [x for x in refs if x in dax and x not in hotovo]
+                hotovo |= refs
+            out[n] = cile
+        return out
 
     def odkazy(self, mira: str, text: str) -> set[str]:
         """Míry, na které odkazuje `text` z míry `mira` (bez sloupců pojmenovaných v ADDCOLUMNS apod.)."""

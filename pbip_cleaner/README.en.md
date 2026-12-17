@@ -9,13 +9,13 @@ Batch fixes of Power BI reports saved as PBIP (PBIR format), without Power BI De
 |---|---|
 | `list` | Lists visuals: page, ID, type, fields per role, title, hidden / group / sync. `--csv` saves to CSV. |
 | `fields` | Every model field the report uses (visuals, filters, bookmarks) and where. |
-| `remap` | After renaming or moving a column, measure or table in the model, fixes references in visuals, sorting, conditional formatting, report, page and visual filters, and bookmarks. |
+| `remap` | After renaming or moving a column, measure or table in the model, fixes references in visuals, sorting, conditional formatting, report, page and visual filters, bookmarks, and the DAX of report-level measures. |
 | `layout` | Copies positions and sizes from a template page to other pages (slicer panel, header, logo). |
 | `snap` | Snaps positions and sizes to a grid (default 8 px). |
 | `theme-reset` | Removes hardcoded colors and fonts so the theme applies. Keeps field-bound formatting (series colors, conditional formatting). |
 | `texts-export` / `texts-import` | Titles, subtitles and alt texts to CSV for editing in Excel, and back. |
 | `sync-slicers` | Puts slicers on the same field across pages into one sync group. |
-| `cleanup` | Finds hidden visuals no bookmark shows, visuals without fields, empty groups, and bookmarks pointing to missing pages or visuals. Deletes them on request. |
+| `cleanup` | Finds hidden visuals no bookmark shows, visuals without fields, empty groups and pages, bookmarks with references to missing pages or visuals, unused custom visuals and unused report-level measures. Deletes them on request. |
 | [`replace_visuals.py`](README_replace_visuals.md) | Replaces visuals from a template: slicer → list slicer, table ↔ matrix, format sync (standalone script configured in the file; Czech README). |
 
 ## Usage
@@ -37,6 +37,7 @@ python cleaner.py cleanup "C:\PowerBI\Sales\Sales.pbip" --delete hidden,empty --
 **remap.** Use `--rename "Sales[Region]=Geo[Area]"`, repeatable, or `--map file.csv` with two columns `from;to`.
 - Mappings use DAX syntax: `Table[Field]` for a column or measure, `Table` for a whole table. Write a field's target with the final table name.
 - Entries the report does not use are reported as `POZOR` (warning).
+- Report-level measures (`reportExtensions.json`) are updated too: table, name, DAX and stored references. Every changed expression is printed before / after. Strings, comments and variables stay. A reference without a table (`[Field]`) is renamed only for measures; if it could be a column, it stays and you get a `POZOR` line.
 - Hierarchies and hierarchy levels are renamed only through a table rename.
 - `fields` shows which fields the report uses. pbip_audit finds references that no longer exist in the model.
 
@@ -64,10 +65,14 @@ It copies `x`, `y`, `width`, `height` (and `z` with `--z`). If a pair is not uni
 - Existing groups are never changed.
 - After syncing, the selection is shared across pages, so check it in Desktop.
 
-**cleanup.** Categories `hidden`, `empty`, `groups`, `bookmarks`.
+**cleanup.** Categories `hidden`, `empty`, `groups`, `bookmarks`, `pages`, `customvisuals`, `measures`; `--delete all` turns on all of them.
 - Without `--delete` the command only lists findings.
 - A hidden visual that a bookmark references, and a hidden slicer (it filters the page), are always kept.
-- Bookmarks referencing missing visuals are only reported. Bookmarks on missing pages are deleted together with their entry in `bookmarks.json`.
+- `bookmarks`: a bookmark on a missing page is deleted together with its entry in `bookmarks.json`. In other bookmarks only the references to missing pages, visuals and groups are removed.
+- `pages`: pages without a single visual and orphaned page folders. Kept: a page that a button, tooltip or bookmark leads to, a page with a background image, and the last page of the report. A page emptied by this very run is offered next time.
+- `customvisuals`: AppSource visuals registered in `report.json` that no visual uses. Organizational ones are only listed.
+- `measures`: report-level measures that no visual, filter, bookmark or other used report-level measure needs.
+- Bookmarks that no button opens are not deleted: users may open them from the Bookmarks pane.
 
 ## Tests
 

@@ -3,6 +3,7 @@
     from pbip import Projekt, najdi_reporty
     p = Projekt("cesta/MujReport.pbip")       # nebo složka *.Report, nebo složka s jedním reportem
     p.stranky, p.vizualy, p.zalozky, p.tabulky, p.sloupce, p.miry, p.vztahy, p.role
+    p.miry_reportu                            # míry uložené jen v reportu (report-level)
     for cesta in najdi_reporty("slozka"):     # všechny reporty ve složce (i víc reportů nad sdíleným modelem)
         ...
 
@@ -425,6 +426,15 @@ def nacti_bim(soubor: Path):
     return tabulky, sloupce, miry, vztahy, role, dotazy
 
 
+# ---------------------------------------------------------------- report: míry reportu (report-level)
+def nacti_miry_reportu(rozsireni: dict) -> list[Mira]:
+    """Míry uložené jen v reportu (typicky tenký report nad sdíleným modelem): PBIR definition/reportExtensions.json,
+    PBIR-Legacy config.modelExtensions[] – obojí má stejný tvar entities[].measures[]."""
+    return [Mira(e.get("name", ""), m["name"], _text(m.get("expression")), _text(m.get("description")), m.get("formatString", ""),
+                 bool(m.get("hidden")), m.get("displayFolder", ""))
+            for e in rozsireni.get("entities") or [] for m in e.get("measures") or []]
+
+
 # ---------------------------------------------------------------- report: PBIR-Legacy (report.json)
 def _rozres_aliasy(uzel, mapa: dict | None = None):
     """SourceRef {"Source": "c"} -> {"Entity": "Tabulka"} – starý formát pak jde číst stejně jako PBIR.
@@ -454,7 +464,7 @@ def _nacti_json_retezec(h):
 
 
 def nacti_legacy_report(soubor: Path):
-    """report.json (PBIR-Legacy) -> stránky, vizuály (v PBIR tvaru), záložky, nastavení reportu."""
+    """report.json (PBIR-Legacy) -> stránky, vizuály (v PBIR tvaru), záložky, nastavení reportu, míry reportu."""
     d = _json(soubor)
     cfg = _nacti_json_retezec(d.get("config"))
     stranky, vizualy = [], []
@@ -484,7 +494,8 @@ def nacti_legacy_report(soubor: Path):
             if "explorationState" in x:
                 zalozky.append(Zalozka(x.get("name", ""), x.get("displayName", ""), x["explorationState"].get("activeSection", ""),
                                        x.get("options", {})))
-    return stranky, vizualy, zalozky, {"themeCollection": cfg.get("themeCollection", {})}
+    miry = [m for r in cfg.get("modelExtensions") or [] for m in nacti_miry_reportu(r)]
+    return stranky, vizualy, zalozky, {"themeCollection": cfg.get("themeCollection", {})}, miry
 
 
 # ---------------------------------------------------------------- projekt
@@ -540,6 +551,7 @@ class Projekt:
     def _nacti_report(self):
         pages = self.report_dir / "definition" / "pages"
         self.stranky, self.vizualy, self.zalozky = [], [], []
+        self.miry_reportu: list[Mira] = []                                      # report-level míry – nejsou v modelu, proto mimo self.miry
         if (pages / "pages.json").exists():
             self.format_reportu = "PBIR"
             poradi = _json(pages / "pages.json").get("pageOrder", []) or sorted(p.name for p in pages.iterdir() if p.is_dir())
@@ -557,9 +569,11 @@ class Projekt:
                                             d.get("explorationState", {}).get("activeSection", ""), d.get("options", {})))
             rj = self.report_dir / "definition" / "report.json"
             self.report_json = _json(rj) if rj.exists() else {}
+            rozsireni = self.report_dir / "definition" / "reportExtensions.json"
+            self.miry_reportu = nacti_miry_reportu(_json(rozsireni)) if rozsireni.exists() else []
         elif (self.report_dir / "report.json").exists():
             self.format_reportu = "PBIR-Legacy (report.json)"
-            self.stranky, self.vizualy, self.zalozky, self.report_json = nacti_legacy_report(self.report_dir / "report.json")
+            self.stranky, self.vizualy, self.zalozky, self.report_json, self.miry_reportu = nacti_legacy_report(self.report_dir / "report.json")
         else:
             raise FileNotFoundError(L(f"{self.report_dir.name}: nenalezen definition/pages ani report.json.",
                                      f"{self.report_dir.name}: neither definition/pages nor report.json was found."))
