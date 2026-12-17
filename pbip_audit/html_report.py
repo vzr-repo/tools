@@ -182,6 +182,7 @@ pre{background:var(--code);border-radius:8px;padding:10px 12px;overflow:auto;mar
 .ai-box{border:1px dashed var(--border);border-radius:10px;padding:14px 16px}
 table.t{border-collapse:collapse;width:100%;font-size:14px}table.t td,table.t th{padding:6px 8px;border-bottom:1px solid var(--grid);text-align:left}
 table.t td.num,table.t th.num{text-align:right}
+@media(max-width:760px){table.t:not(.vt){font-size:13px}table.t:not(.vt) td,table.t:not(.vt) th{padding:6px 3px}}
 .hidden{display:none!important}footer{margin-top:40px;font-size:13px;color:var(--text-muted)}
 """
 
