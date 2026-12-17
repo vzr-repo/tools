@@ -850,3 +850,70 @@ def test_instalator_skillu_kopiruje_vsechny_moduly():
     slozka = Path(__file__).resolve().parents[1]
     text = (slozka / "instaluj_skill.py").read_text(encoding="utf-8")
     assert not [f.name for f in slozka.glob("*.py") if f.name != "instaluj_skill.py" and f'"{f.name}"' not in text]
+
+
+# ------------------------------------------------------------------ soupis vizuálů (--visual-map)
+def nacti_soupis(soubor: Path) -> dict[str, dict]:
+    import csv
+    with open(soubor, encoding="utf-8-sig", newline="") as f:
+        return {r["VisualID"]: r for r in csv.DictReader(f, delimiter=";")}
+
+
+def test_visual_map(tmp_path, monkeypatch):
+    import audit
+    pbip = s_vizualy(tmp_path, ("sk", None, (100, 50, 400, 300), {"isHidden": True}),
+                     ("a", "lineChart", (10, 20, 200, 100), {"parentGroupName": "sk", "titul": "Tržby; O''Neil"}))
+    f = tmp_path / "Mini.Report/definition/pages/s1/visuals/graf/visual.json"
+    d = json.loads(f.read_text(encoding="utf-8"))
+    d["visual"]["visualContainerObjects"] = {"title": [{"properties": {"text": {"expr": sloupec_ref("Prodej", "Tržby", "Measure")},
+                                                                         "show": {"expr": {"Literal": {"Value": "true"}}}}}]}
+    zapis(f, d)
+    out = tmp_path / "out"
+    for prepinac, ma_byt in (([], False), (["--visual-map"], True)):
+        monkeypatch.setattr(sys, "argv", ["audit.py", str(pbip), "--vystup", str(out), *prepinac])
+        with pytest.raises(SystemExit) as konec:
+            audit.main()
+        assert konec.value.code == 0 and (out / "visual_map_Mini.csv").exists() is ma_byt
+    r = nacti_soupis(out / "visual_map_Mini.csv")
+    p = Projekt(pbip)
+    assert len(r) == len(p.vizualy)
+    a, graf, sk = r["a"], r["graf"], r["sk"]
+    assert (a["VisualTitle"], a["TitleSource"], a["TitleShown"]) == ("Tržby; O'Neil", "literal", "")
+    assert (a["X"], a["PageX"], a["Y"], a["PageY"], a["ParentGroupID"]) == ("10", "110", "20", "70", "sk")
+    assert (a["VisualHidden"], a["HiddenByGroup"]) == ("False", "True")
+    assert (graf["VisualTitle"], graf["TitleSource"], graf["TitleShown"]) == ("[Dynamic expression]", "expression", "true")
+    assert json.loads(graf["TitleExpression"]) == sloupec_ref("Prodej", "Tržby", "Measure")
+    assert (sk["VisualType"], sk["VisualDisplayName"], sk["MapNumber"]) == ("skupina", "sk", "")
+    assert json.loads(a["ReferencedFields"]) == [{"Table": "Prodej", "Field": "Tržby"}]
+    assert json.loads(a["ProjectedFields"]) == {"format": "PBIR", "roles": {"Y": [{"field": sloupec_ref("Prodej", "Tržby", "Measure")}]}}
+    assert json.loads(a["FieldsByRole"]) == {"Y": ["Prodej.Tržby"]} and sk["ProjectedFields"] == ""
+    assert a["SourceFile"] == "Mini.Report/definition/pages/s1/visuals/a/visual.json"           # bez cesty na disku
+    assert {n.objekt for n in spust(p) if n.kod == "R10"} <= {x["AuditObject"] for x in r.values()}
+
+
+def test_role_poli():
+    from pbip import Vizual
+    from visual_map import _role
+    mira = sloupec_ref("Nová", "Tržby", "Measure")
+    assert _role(Vizual("s", "v", {"visual": {"query": {"queryState": {"Y": {"projections": [{"field": mira, "queryRef": "Stará.Tržby"}]},
+                                                                       "X": {"projections": []}}}}})) == {"Y": ["Nová.Tržby"]}
+    uroven = {"HierarchyLevel": {"Expression": {"Hierarchy": {"Expression": {"SourceRef": {"Entity": "D"}}, "Hierarchy": "H"}}, "Level": "Rok"}}
+    assert _role(Vizual("s", "v", {"visual": {"projections": {"Y": [{"queryRef": "a"}], "X": [{"queryRef": "D.H.Rok"}]},
+                                              "query": {"Select": [{**mira, "Name": "a"}, {**uroven, "Name": "D.H.Rok"}]}}})) == \
+        {"Y": ["Nová.Tržby"], "X": ["D.H.Rok"]}
+
+
+def test_visual_map_samostatne(tmp_path, monkeypatch, capsys):
+    import jazyk
+    import visual_map
+    rep = legacy_projekt(tmp_path)
+    try:
+        for arg, text in ((["--vystup", str(tmp_path / "a")], "vizuál"), (["--output", str(tmp_path / "b"), "--lang", "en"], "visual")):
+            monkeypatch.setattr(sys, "argv", ["visual_map.py", str(rep), *arg])
+            assert visual_map.main() == 0 and text in capsys.readouterr().out
+            r = nacti_soupis(next(Path(arg[1]).glob("visual_map_*.csv")))
+            assert r and all(x["SourceFile"].endswith(".Report/report.json") for x in r.values())
+        monkeypatch.setattr(sys, "argv", ["visual_map.py", str(tmp_path / "neni.pbip")])
+        assert visual_map.main() == 3 and "ERROR" in capsys.readouterr().out
+    finally:
+        jazyk.nastav("cs")

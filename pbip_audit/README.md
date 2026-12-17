@@ -50,6 +50,7 @@ Testy: `python -m pytest pbip_audit/tests`.
 | `dax.py` | statický rozbor DAX (volání funkcí, argumenty) a mechanické přepisy pro kontroly D… | – |
 | `vykon.py` | optimalizační kontroly (P…, D14, D16, M25–M27, R15) a generátor `runtime_checks_<nazev>.dax` | – |
 | `html_report.py` | grafický HTML report (volá ho `audit.py --html`) | – |
+| `visual_map.py <projekt>` | soupis všech vizuálů: stránka, typ, titulek, pole podle rolí, pozice, skrytí; jde spojit s nálezy přes `AuditObject` (totéž `audit.py --visual-map`) | `visual_map_<nazev>.csv` |
 | `planek.py` | plánek stránek s nálezy do HTML reportu | – |
 
 Příkazy níže spouštěj ze složky **nad** `pbip_audit` (kořen repa / rozbaleného zipu). Když už jsi uvnitř složky
