@@ -121,7 +121,7 @@ class Vizual:
         for t in self.data.get("visual", {}).get("visualContainerObjects", {}).get("title", []):
             text = t.get("properties", {}).get("text", {}).get("expr", {})
             if "Literal" in text:
-                return text["Literal"]["Value"].strip("'")
+                return text["Literal"]["Value"].strip("'").strip()                # samá mezera = bez titulku
             if "Measure" in text:
                 return "=" + text["Measure"].get("Property", "")
         return ""

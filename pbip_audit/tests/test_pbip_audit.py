@@ -917,3 +917,59 @@ def test_visual_map_samostatne(tmp_path, monkeypatch, capsys):
         assert visual_map.main() == 3 and "ERROR" in capsys.readouterr().out
     finally:
         jazyk.nastav("cs")
+
+
+# ------------------------------------------------------------------ falešné nálezy z reálného reportu
+def test_d11_posledni_den_s_daty():
+    from dax import navrhy
+    k = {"typy": {("Prodej", "Datum"): "dateTime"}, "vztahy": [("Prodej", "Datum", "Kalendář", "Datum", True)], "kalendare": {"Kalendář"}}
+    def d11(dax):
+        return [n for n in navrhy(dax, k) if n.kod == "D11"]
+    assert not d11("CALCULATE ( LASTDATE ( Prodej[Datum] ), ALL ( 'Kalendář'[Datum] ) )")
+    assert not d11("DATEADD ( LASTDATE ( Prodej[Datum] ), -1, YEAR )")
+    assert d11("TOTALYTD ( [Tržby], Prodej[Datum] )")
+
+
+def test_procentni_miry_jen_cisla():
+    from kontroly import procentni_miry
+    from pbip import Mira
+    class P:
+        miry = [Mira("T", "Marže %", "1", format="#,0"), Mira("T", "Podíl", "1", format="0.00"), Mira("T", "Hrs % to Bgt Color", "1"),
+                Mira("T", "% Text Symbol", "1"), Mira("T", "Stav %", 'IF ( [x], "#FF0000" )'), Mira("T", "Marže pct", "1", format="0.0 %")]
+    n = procentni_miry(P)
+    assert [(x.objekt, x.popis.split("zobrazí ")[1]) for x in n] == [("T[Marže %]", "0."), ("T[Podíl]", "0,42.")]
+
+
+def test_skryte_tooltipy_a_prazdny_titulek(tmp_path):
+    d = tmp_path / "Mini.Report" / "definition" / "pages"
+    pbip = pbir_projekt(tmp_path)
+    for nazev, dalsi in (("tt", {"type": "Tooltip"}), ("dt", {"pageBinding": {"name": "x", "type": "Drillthrough"}}), ("tv", {}), ("prac", {})):
+        zapis(d / nazev / "page.json", {"name": nazev, "displayName": nazev, "width": 320, "height": 240, "visibility": "HiddenInViewMode", **dalsi})
+    zapis(d / "pages.json", {"pageOrder": ["s1", "tt", "dt", "tv", "prac"], "activePageName": "s1"})
+    f = d / "s1" / "visuals" / "graf" / "visual.json"
+    v = json.loads(f.read_text(encoding="utf-8"))
+    def lit(x):
+        return {"expr": {"Literal": {"Value": f"'{x}'"}}}
+    v["visual"]["visualContainerObjects"] = {"title": [{"properties": {"text": lit(" ")}}], "visualTooltip": [{"properties": {"section": lit("tv")}}]}
+    zapis(f, v)
+    k = nalezy_podle_kodu(Projekt(pbip))
+    assert [n.objekt for n in k["R03"] if n.mista[0][0] != "s1"] == ["prac"]
+    assert ("s1", "graf") in [n.mista[0] for n in k["R01"]]
+
+
+def test_literaly_vyberu():
+    from kontroly import _literaly
+    f = {"Where": [{"In": {"Values": [[{"Literal": {"Value": "'''Dim A''[Pole]'"}}], [{"Literal": {"Value": "datetime'2021-01-01T00:00:00'"}}]]}}]}
+    assert list(_literaly(f)) == ["'Dim A'[Pole]", "2021-01-01T00:00:00"]
+
+
+def test_vlocka_neni_fakt_a_cas_aktualizace():
+    from types import SimpleNamespace as N
+    from kontroly import pocitane_sloupce, tabulky_bez_vztahu
+    def vztah(z, do):
+        return N(tabulka_z=z, tabulka_do=do, kardinalita_z="many", kardinalita_do="one")
+    tab = [N(nazev=n, skryta=False, m_vyraz="let", vypoctova_skupina=False) for n in ("Last_Refresh", "Osiřelá")]
+    p = N(vztahy=[vztah("Fakt", "Dim"), vztah("Dim", "Skupina")], tabulky=tab, sloupce=[
+        N(tabulka=t, nazev="x", plny=f"{t}[x]", vypocet="1") for t in ("Fakt", "Dim", "Last_Refresh", "Osiřelá")])
+    assert {n.objekt for n in pocitane_sloupce(p)} == {"Fakt[x]"}
+    assert {(n.objekt, n.uroven) for n in tabulky_bez_vztahu(p)} == {("Last_Refresh", "info"), ("Osiřelá", "varovani")}

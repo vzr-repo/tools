@@ -393,8 +393,12 @@ def navrhy(dax: str, kontext: dict) -> list[Navrh]:
                 out.append(Navrh("D06", True, L(f"{len(dvojice)} vnořených IF – SWITCH ( TRUE (), … ) je čitelnější.", f"{len(dvojice)} nested IFs – SWITCH ( TRUE (), … ) is more readable."),
                                  _nahrad(dax, v.zacatek, v.konec, f"SWITCH (\n{vn}TRUE (),\n{vn}{radky}\n{odsaz})")))
         # D11 časová funkce nad datem z faktové tabulky
-        if v.nazev in CASOVE:
-            for t, c in odkazy(dax[v.zacatek:v.konec])[0]:
+        # LASTDATE / FIRSTDATE nad faktem je poslední / první den s daty – kalendář by vrátil svůj konec, tedy jiné číslo
+        if v.nazev in CASOVE and v.nazev not in ("FIRSTDATE", "LASTDATE"):
+            usek = dax[v.zacatek:v.konec]
+            if re.search(r"\b(FIRST|LAST)DATE\s*\(", usek, re.I):
+                usek = re.sub(r"\b(?:FIRST|LAST)DATE\s*\([^()]*\)", "", usek, flags=re.I)
+            for t, c in odkazy(usek)[0]:
                 if kontext.get("typy", {}).get((t, c), "").lower() not in ("datetime", "date") or t in kontext.get("kalendare", set()):
                     continue
                 cil = next(((dt, dc) for zt, zc, dt, dc, akt in kontext.get("vztahy", []) if (zt, zc) == (t, c) and akt), None)

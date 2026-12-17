@@ -160,7 +160,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | D08 | DAX | filtr CALCULATE porovnává jen míry (`[Tržby] > 0`) – Desktop ho odmítne (chyba) |
 | D09 | DAX | EARLIER / EARLIEST → proměnná |
 | D10 | DAX | USERELATIONSHIP mezi sloupci bez vztahu (chyba) nebo na aktivní vztah (nic nedělá) |
-| D11 | DAX | časová funkce (TOTALYTD, SAMEPERIODLASTYEAR …) nad datem z faktové tabulky → sloupec kalendáře |
+| D11 | DAX | časová funkce (TOTALYTD, SAMEPERIODLASTYEAR …) nad datem z faktové tabulky → sloupec kalendáře; LASTDATE / FIRSTDATE ne, ty hledají poslední / první den s daty |
 | D12 | DAX | složitá míra (hloubka vnoření ≥ 7, 4+ CALCULATE, nebo > 500 znaků bez VAR) |
 | D13 | DAX | sloupec bez tabulky (`[Kč]`) / míra s tabulkou (`Prodej[Tržby]`) |
 | D14 | DAX | iterátor, jehož celý výraz je proměnná spočítaná mimo něj: SUMX vrací hodnotu × počet řádků (chyba), MAXX apod. nic nedělá (varování) |
@@ -179,7 +179,7 @@ Ověřeno na veřejných projektech: [RuiRomano/pbip-demo](https://github.com/Ru
 | P11 | rychlost | **vizuál, který i nepřímo počítá míru s D14, P01–P03 nebo P09 – tady začni** |
 | P12 | rychlost | tabulka / matice se sloupci z více tabulek a drahou mírou |
 | P13 | rychlost | zapnuté „Zobrazit položky bez dat“ |
-| P14 | rychlost | aktivní filtr vizuálu přes míru |
+| P14 | rychlost | aktivní filtr vizuálu přes míru (jeden nález na míru, se seznamem stránek) |
 
 M05 u měr neříká „smaž“: audit vidí jen tento report, ne další reporty, Excel ani dotazy přes XMLA nad stejným modelem.
 Před smazáním ověř Lineage / Impact analysis v Service.

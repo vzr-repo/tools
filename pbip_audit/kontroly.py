@@ -70,6 +70,8 @@ TECHNICKE = re.compile(r"(^id$|id$|key$|^kod|kod$|poradi|sort|^_|guid|lineage)",
 GENERICKE = re.compile(r"^(measure|míra|mira|column|sloupec|col|field|pole|table|tabulka|query|dotaz)[ _]?\d*$"
                        r"|([ _-](final|v\d+|old|new|copy|kopie|test|tmp|temp|bak|backup)|\d{4})$", re.I)
 TECHNICKA_TABULKA = re.compile(r"^(tbl|dim|fact|fct|stg|vw|v|d|f)[_ ]|^(Dim|Fact)[A-Z]|_", re.I)
+NE_CISLO = re.compile(r"colou?r|barva|symbol|icon|ikona|\btext\b|txt|label|popisek|title|titulek", re.I)  # míra vrací text / barvu
+CAS_AKTUALIZACE = re.compile(r"refresh|aktualizac|last.?update|updated", re.I)
 PROCENTA = re.compile(r"%|perc|pct|procent|podíl|podil|\bratio\b", re.I)
 SYSTEMOVE = ("LocalDateTable", "DateTableTemplate")
 
@@ -87,7 +89,7 @@ def _faktove(p: Projekt) -> set[str]:
 
 
 def _procentni(m) -> bool:
-    return bool(PROCENTA.search(m.nazev))
+    return bool(PROCENTA.search(m.nazev)) and not NE_CISLO.search(m.nazev.replace("_", " ")) and not re.search(r'"#[0-9A-F]{6}"|\bUNICHAR\s*\(', m.dax, re.I)
 
 
 @dataclass
@@ -102,13 +104,14 @@ class Nalez:
     presny: bool = False  # True = přepis dává stejný výsledek; False = ověřit v Desktopu
     priorita: int = 1    # 0 = v rámci úrovně první (kontroly P…)
     mista: tuple = ()    # kde na plánku stránek: ((stránka, vizuál), …) interními názvy; vizuál "" = celá stránka
+    klic: str = ""       # stálý text pro id místo popisu, když popis vyjmenovává místa
     mimo_vizual: bool = False  # nález rychlosti u míry, kterou žádný vizuál nepoužívá – v MD a HTML se jen spočítá
 
     @property
     def id(self) -> str:
         """Stabilní ID nálezu (kód + objekt + popis bez čísel) – pro baseline a výjimky. Mění se jen se změnou objektu
         nebo typu problému, ne s počty („12 z 14 měr“ → „11 z 14“ je pořád tentýž nález)."""
-        klic = "|".join((self.kod, cesky(self.objekt), re.sub(r"\d+", "#", cesky(self.popis))))     # id je stejné v obou jazycích
+        klic = "|".join((self.kod, cesky(self.objekt), self.klic or re.sub(r"\d+", "#", cesky(self.popis))))     # id je stejné v obou jazycích
         return hashlib.sha1(klic.encode("utf-8")).hexdigest()[:10]
 
 
@@ -356,22 +359,22 @@ def tabulky_bez_vztahu(p: Projekt):
             continue
         # parametry „co kdyby“ a výběrové tabulky bývají DAX (DATATABLE, GENERATESERIES, { … }) – ty jsou odpojené záměrně
         parametr = bool(re.match(r"\s*(DATATABLE|GENERATESERIES|\{|SELECTCOLUMNS\s*\(\s*\{)", t.m_vyraz, re.I))
-        if not parametr:
+        if not parametr and not CAS_AKTUALIZACE.search(t.nazev):
             out.append(Nalez("M15", "varovani", "model", t.nazev, L("Tabulka nemá žádný vztah (osiřelá dimenze).", "Table has no relationship (orphaned dimension)."),
                              L("Výběr v ní nic nefiltruje – připoj ji vztahem, nebo ji smaž. AI ji jinak nabídne jako platnou dimenzi.",
                                "Selecting from it filters nothing – connect it with a relationship or delete it. Otherwise AI offers it as a valid dimension.")))
         else:
             out.append(Nalez("M15", "info", "model", t.nazev, L("Malá tabulka bez vztahu.", "Small table without a relationship."),
-                             L("Ověř, že jde o záměrnou odpojenou tabulku (parametr, výběr pro míry).",
-                               "Check that it is an intentionally disconnected table (parameter, selection for measures).")))
+                             L("Ověř, že jde o záměrnou odpojenou tabulku (parametr, výběr pro míry, čas aktualizace).",
+                               "Check that it is an intentionally disconnected table (parameter, selection for measures, refresh time).")))
     return out
 
 
 @kontrola
 def procentni_miry(p: Projekt):
     return [Nalez("M16", "varovani", "model", f"{m.tabulka}{m.plny}",
-                  L(f"Procentní míra má formát „{m.format or 'žádný'}“ – zobrazí 0,42 místo 42 %.",
-                    f"Percentage measure has format \"{m.format or 'none'}\" – shows 0.42 instead of 42 %."),
+                  L(f"Procentní míra má formát „{m.format or 'žádný'}“ – místo 42 % zobrazí {'0,42' if not m.format or '.' in m.format else '0'}.",
+                    f"Percentage measure has format \"{m.format or 'none'}\" – shows {'0.42' if not m.format or '.' in m.format else '0'} instead of 42 %."),
                   L("Nastav formát 0.0 % (Copilot i uživatel jinak čtou podíl jako číslo).",
                     "Set format 0.0 % (otherwise Copilot and users read the ratio as a plain number)."))
             for m in p.miry if _procentni(m) and "%" not in m.format and not m.skryta]
@@ -411,7 +414,9 @@ def vztahy_mnoho_mnoho(p: Projekt):
 
 @kontrola
 def pocitane_sloupce(p: Projekt):
-    fakta = _faktove(p)
+    # dimenze napojená na další dimenzi (vločka) je na straně mnoho taky, ale sama filtruje jiné tabulky
+    jedna = {v.tabulka_do for v in p.vztahy if v.kardinalita_do != "many"} | {v.tabulka_z for v in p.vztahy if v.kardinalita_z != "many"}
+    fakta = _faktove(p) - jedna
     return [Nalez("M19", "info", "model", s.plny, L("Počítaný sloupec (DAX) na faktové tabulce.", "Calculated column (DAX) on a fact table."),
                   L("Počítané sloupce na velkých tabulkách zvětšují model a zpomalují refresh – přesuň do Power Query / zdroje, "
                     "nebo nahraď mírou.", "Calculated columns on large tables grow the model and slow refresh – move it to Power Query / "
@@ -754,6 +759,19 @@ def vykon_stranky(p: Projekt):
     return out
 
 
+def _literaly(uzel):
+    """Textové a datové literály filtru bez uvozovek; pole z parametru polí zůstane celé: 'Tabulka'[Pole]."""
+    if isinstance(uzel, dict):
+        h = uzel.get("Literal", {}).get("Value") if isinstance(uzel.get("Literal"), dict) else None
+        if isinstance(h, str) and (m := re.fullmatch(r"(?:datetime)?'(.*)'", h, re.S)):
+            yield m[1].replace("''", "'")
+        for x in uzel.values():
+            yield from _literaly(x)
+    elif isinstance(uzel, list):
+        for x in uzel:
+            yield from _literaly(x)
+
+
 @kontrola
 def ulozene_vybery_slicru(p: Projekt):
     out = []
@@ -762,7 +780,7 @@ def ulozene_vybery_slicru(p: Projekt):
             for g in v.data.get("visual", {}).get("objects", {}).get("general", []):
                 f = g.get("properties", {}).get("filter")
                 if f:
-                    hodnoty = [h for h in re.findall(r"'([^']*)'", json.dumps(f, ensure_ascii=False)) if h]
+                    hodnoty = list(dict.fromkeys(h for h in _literaly(f) if h))
                     cs = ", ".join(hodnoty[:5]) or "(hodnota není čitelná – zkontroluj v Desktopu)"
                     en = ", ".join(hodnoty[:5]) or "(value not readable – check in Desktop)"
                     out.append(Nalez("R08", "info", "report", p.kde(v), L(f"Slicer má uložený výběr: {cs}.", f"Slicer has a saved selection: {en}."),
@@ -831,11 +849,21 @@ def slicer_bez_vztahu(p: Projekt):
     return out
 
 
+def _ucelove_stranky(p: Projekt) -> set[str]:
+    """Tooltip a drill-through stránky – skryté být mají. Podle typu stránky, nebo podle vizuálu, který ji má jako tooltip."""
+    out = {s.nazev for s in p.stranky if {s.data.get("type"), (s.data.get("pageBinding") or {}).get("type")} & {"Tooltip", "Drillthrough"}}
+    for v in p.vizualy:
+        for t in (v.data.get("visual", {}).get("visualContainerObjects") or {}).get("visualTooltip") or []:
+            out |= set(_literaly((t.get("properties") or {}).get("section")))
+    return out
+
+
 @kontrola
 def skryte_stranky(p: Projekt):
+    ucelove = _ucelove_stranky(p)
     return [Nalez("R03", "info", "report", s.zobrazeny, L("Stránka je skrytá.", "Page is hidden."),
-                  L("Ověř, že má být (tooltip / drill-through / pracovní).", "Check that it should be (tooltip / drill-through / work page)."), mista=((s.nazev, ""),))
-            for s in p.stranky if s.skryta]
+                  L("Ověř, že má být (pracovní stránku před vydáním smaž).", "Check that it should be (delete work pages before release)."), mista=((s.nazev, ""),))
+            for s in p.stranky if s.skryta and s.nazev not in ucelove]
 
 
 @kontrola
