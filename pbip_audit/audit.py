@@ -191,6 +191,8 @@ def dax_navrhy(p: Projekt, nalezy) -> list[dict]:
 
 def dax_md(p: Projekt, navrhy: list[dict]) -> list[str]:
     md = [L(f"# Návrhy úprav DAX – {p.nazev}", f"# Proposed DAX changes – {p.nazev}"), "",
+          L("Nástroj: pbip_audit (github.com/vzr-repo/tools) · autor: Jakub Vozar (jakubvozar.cz)",
+            "Tool: pbip_audit (github.com/vzr-repo/tools) · by Jakub Vozar (jakubvozar.cz)"), "",
           L("**Přesná úprava** dává stejný výsledek (refaktoring) – dá se převzít rovnou. **Úprava k ověření** mění chování "
             "(opravuje chybu nebo mění filtr) – před nasazením porovnej čísla v Desktopu. Zapsat do modelu jde přes "
             "`oprav.py --sablona` (řádky s akcí `dax`).",
@@ -298,8 +300,8 @@ def audituj(p: Projekt, a):
     sk = skore_ai(p)
     pocty = Counter(n.uroven for n in nalezy)
     md = [L(f"# Audit reportu {p.nazev}", f"# Report audit {p.nazev}"), "",
-          L(f"Datum: {date.today():%d. %m. %Y} · nástroj: pbip_audit (github.com/vzr-repo/tools)",
-            f"Date: {date.today():%Y-%m-%d} · tool: pbip_audit (github.com/vzr-repo/tools)"), "",
+          L(f"Datum: {date.today():%d. %m. %Y} · nástroj: pbip_audit (github.com/vzr-repo/tools) · autor: Jakub Vozar (jakubvozar.cz)",
+            f"Date: {date.today():%Y-%m-%d} · tool: pbip_audit (github.com/vzr-repo/tools) · by Jakub Vozar (jakubvozar.cz)"), "",
           L("## Souhrn", "## Summary"), "",
           L(f"- Formát: report {p.format_reportu}, model {p.format_modelu}", f"- Format: report {p.format_reportu}, model {p.format_modelu}"),
           L(f"- Stránky: {len(p.stranky)} · vizuály: {len(p.vizualy)} (skryté {sum(v.skryty for v in p.vizualy)}) · záložky: {len(p.zalozky)}",

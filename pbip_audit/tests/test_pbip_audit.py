@@ -1053,4 +1053,5 @@ def test_vanocni_motiv(tmp_path, volby, prani):
     bezny, vanocni = html("a", "--html", *jazyk_), html("b", *volby)
     assert prani in vanocni and "vn-" not in bezny
     assert text(vanocni) == text(bezny)
-    assert not re.search(r"(src|href)=['\"]https?://(?!github)", vanocni)
+    assert "href='https://jakubvozar.cz'" in bezny and "href='https://github.com/vzr-repo/tools'" in bezny
+    assert not re.search(r"(src|href)=['\"]https?://(?!github|jakubvozar)", vanocni)
