@@ -50,6 +50,9 @@ tabulky. Položky, které se v reportu nepoužívají, skript vypíše jako `POZ
 Skript vypíše každý změněný výraz před a po. Texty v uvozovkách, komentáře a proměnné nechá být. Odkaz bez tabulky
 (`[Pole]`) přepíše jen u měr; když může jít o sloupec, nechá ho a vypíše `POZOR`.
 
+**Vizuální výpočty** se na pole odkazují názvem, který je vidět ve vizuálu. Když se přejmenováním změní, skript upraví i jejich
+vzorec a vypíše ho před a po. Z filtrů zmizí odkaz na tabulku, ze které už filtr nic nebere.
+
 Hierarchie a úrovně hierarchií se přejmenují jen se změnou tabulky. Vlastní popisky polí ve vizuálu (`displayName`) zůstávají.
 
 ### layout a snap – rozložení
@@ -66,6 +69,8 @@ python cleaner.py snap Prodej.pbip --grid 8 --pages "Přehled" "Detail"
 - `fields`: typ + pole.
 
 Kopíruje `x`, `y`, `width`, `height`, s `--z` i pořadí vrstev. Když dvojice není jednoznačná, vizuál přeskočí a vypíše proč.
+
+`snap` vypíše `POZOR` se seznamem vizuálů, které se po zarovnání nově překrývají. Pak zkus menší `--grid`.
 
 ### theme-reset – vzhled podle motivu
 
@@ -87,7 +92,8 @@ python cleaner.py texts-import Prodej.pbip texty.csv --apply
 ```
 
 Mění se jen buňky, které se liší od reportu. Prázdná buňka text smaže. `[dynamic]` označuje text řízený mírou,
-ten zůstane, dokud ho nepřepíšeš. Viditelnost titulku import nemění. Export vypíše, kolik vizuálů nemá alternativní
+ten zůstane, dokud ho nepřepíšeš. Viditelnost titulku import nemění. Zalomení řádků v textu zůstanou.
+CSV, které Excel uložil bez UTF-8, skript přečte taky a upozorní na to, protože některé znaky se při takovém uložení ztratí. Export vypíše, kolik vizuálů nemá alternativní
 text (kontrola přístupnosti v pbip_audit).
 
 ### sync-slicers – synchronizace slicerů
@@ -101,7 +107,8 @@ Existující skupiny nemění. Po zápisu v Desktopu ověř výběr ve sliceru: 
 | Kategorie | Co najde | Smaže s `--delete` |
 |---|---|---|
 | `hidden` | skryté vizuály, které žádný bookmark neukazuje | ano |
-| `empty` | vizuály bez polí (kromě textů, obrázků, tvarů a tlačítek) | ano |
+| `empty` | vizuály bez polí (kromě textů, obrázků, tvarů, tlačítek, Q&A, Smart narrative, stránkovaného reportu a scorecardu) | ano |
+| `empty` | custom visuals bez polí, některé je nepotřebují | jen vypíše |
 | `groups` | skupiny bez vizuálů | ano |
 | `bookmarks` | bookmarky na neexistující stránku | ano, včetně záznamu v `bookmarks.json` |
 | `bookmarks` | odkazy na neexistující stránky, vizuály a skupiny uvnitř bookmarků | ano, bookmark zůstane a odkaz se odebere |
@@ -110,7 +117,7 @@ Existující skupiny nemění. Po zápisu v Desktopu ověř výběr ve sliceru: 
 | `customvisuals` | organizační custom visuals, které vypadají nepoužitě | jen vypíše |
 | `measures` | míry uložené v reportu, které nepoužívá žádný vizuál, filtr, bookmark ani jiná použitá míra reportu | ano |
 
-Skrytý vizuál, na který odkazuje bookmark, a skrytý slicer (filtruje stránku) zůstanou vždy. Stejně tak prázdná stránka, na kterou vede tlačítko, tooltip nebo bookmark, stránka
+Skrytý vizuál, na který odkazuje bookmark, a skrytý slicer (filtruje stránku) zůstanou vždy. Vypíše se jen jejich počet, seznam ukáže `--show-kept`. Stejně tak prázdná stránka, na kterou vede tlačítko, tooltip nebo bookmark, stránka
 s obrázkem na pozadí a poslední stránka reportu. `--delete all` zapne všechny kategorie. Bookmarky, na které nevede žádné
 tlačítko, skript nemaže: uživatel je může otevírat z podokna Záložky. Stránka, kterou vyprázdní až tento běh, se nabídne při dalším.
 
