@@ -22,6 +22,7 @@ Exit kódy: 0 v pořádku (nebo pod prahem --fail-on), 1 varování, 2 chyby, 3 
 import argparse
 import csv
 import json
+import os
 import sys
 from collections import Counter
 from datetime import date
@@ -246,6 +247,21 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _vypis(text: str) -> None:
+    """print, který nezastaví audit, když konzole přestane fungovat.
+
+    Windows + Python 3.12: modul platform (volají ho balíčky načtené při startu Pythonu) umí kvůli chybě
+    CPythonu gh-130727 zavřít stdout. Výpis pak hlásí WinError 6, soubory auditu se ale zapsat dají."""
+    try:
+        print(text, flush=True)
+    except OSError:
+        try:
+            sys.stdout = open("CONOUT$" if sys.platform == "win32" else os.devnull, "w", encoding="utf-8", errors="replace")
+            print(text, flush=True)
+        except OSError:                                                          # bez konzole (plánovač, služba)
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+
+
 def main():
     _jazyk_z_argv(sys.argv[1:])
     a = parser().parse_args()
@@ -253,7 +269,7 @@ def main():
     try:
         a.nastaveni_data = nacti_nastaveni(a.nastaveni)
     except (OSError, ValueError) as e:
-        print(L(f"CHYBA nastavení: {e}", f"SETTINGS ERROR: {e}"))
+        _vypis(L(f"CHYBA nastavení: {e}", f"SETTINGS ERROR: {e}"))
         sys.exit(3)
     cesty = najdi_reporty(a.projekt) if a.vse else [a.projekt]
     souhrn, kody = [], []
@@ -262,14 +278,14 @@ def main():
             *radek, kod = audituj(Projekt(c), a)
             souhrn.append(tuple(radek)); kody.append(kod)
         except Exception as e:  # noqa: BLE001 – jeden rozbitý report nesmí zastavit dávku
-            print(L(f"CHYBA {c}: {e}", f"ERROR {c}: {e}"))
+            _vypis(L(f"CHYBA {c}: {e}", f"ERROR {c}: {e}"))
             souhrn.append((str(c), L("nelze načíst", "can't be loaded"), str(e))); kody.append(3)
     if a.vse:
         soubor = L("audit_souhrn.md", "audit_summary.md")
         radky = [L("# Souhrn auditu", "# Audit summary"), "", L("| Report | Formát | Výsledek |", "| Report | Format | Result |"), "|---|---|---|"] + \
                 [f"| {r} | {f} | {v} |" for r, f, v in souhrn]
         (Path(a.vystup) / soubor).write_text(chr(10).join(radky), encoding="utf-8")
-        print(L(f"Souhrn {len(souhrn)} reportů -> {Path(a.vystup) / soubor}", f"Summary of {len(souhrn)} reports -> {Path(a.vystup) / soubor}"))
+        _vypis(L(f"Souhrn {len(souhrn)} reportů -> {Path(a.vystup) / soubor}", f"Summary of {len(souhrn)} reports -> {Path(a.vystup) / soubor}"))
     sys.exit(max(kody, default=0))
 
 
@@ -376,7 +392,7 @@ def audituj(p: Projekt, a):
     (out / f"audit_{p.nazev}.md").write_text("\n".join(md), encoding="utf-8")
     if getattr(a, "visual_map", False):
         import visual_map
-        print(f"-> {visual_map.export(p, out)}")
+        _vypis(f"-> {visual_map.export(p, out)}")
     if getattr(a, "html", False) or getattr(a, "motiv", None):
         from html_report import html_report
         shrnuti = Path(a.shrnuti).read_text(encoding="utf-8-sig") if getattr(a, "shrnuti", None) else ""
@@ -385,15 +401,15 @@ def audituj(p: Projekt, a):
             from vanoce import ozdob
             stranka = ozdob(stranka)
         (out / f"audit_{p.nazev}.html").write_text(stranka, encoding="utf-8")
-        print(f"-> {out / f'audit_{p.nazev}.html'}")
+        _vypis(f"-> {out / f'audit_{p.nazev}.html'}")
     kod = 3 if problemy else exit_kod(pocty, getattr(a, "fail_on", "nic"))
-    print(L(f"Audit {p.nazev}: {pocty['chyba']} chyb, {pocty['varovani']} varování, {pocty['info']} info; AI skóre {sk['skore']}/100"
+    _vypis(L(f"Audit {p.nazev}: {pocty['chyba']} chyb, {pocty['varovani']} varování, {pocty['info']} info; AI skóre {sk['skore']}/100"
             + (f"; baseline: +{zmeny[0]} nových, {zmeny[1]} vyřešených" if zmeny else "")
             + (f"; POZOR model se nenačetl správně: {problemy[0]}" if problemy else ""),
             f"Audit {p.nazev}: {pocty['chyba']} errors, {pocty['varovani']} warnings, {pocty['info']} info; AI score {sk['skore']}/100"
             + (f"; baseline: +{zmeny[0]} new, {zmeny[1]} resolved" if zmeny else "")
             + (f"; WARNING the model was not loaded correctly: {problemy[0]}" if problemy else "")))
-    print(f"-> {out / f'audit_{p.nazev}.md'}")
+    _vypis(f"-> {out / f'audit_{p.nazev}.md'}")
     return (p.nazev, f"{p.format_reportu} / {p.format_modelu}",
             L(f"{pocty['chyba']} chyb, {pocty['varovani']} varování, AI {sk['skore']}/100",
               f"{pocty['chyba']} errors, {pocty['varovani']} warnings, AI {sk['skore']}/100") + (" · ⚠️ parser" if problemy else ""), kod)

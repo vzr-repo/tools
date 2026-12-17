@@ -15,6 +15,8 @@ Vzniklo při stavbě reportu [Obec v grafu](https://obecvgrafu.cz); nic není v�
 - **Zip (vždy poslední verze):** [pbip_audit.zip](https://github.com/vzr-repo/tools/releases/download/pbip-audit-latest/pbip_audit.zip) – rozbal kamkoli a spouštěj skripty z rozbalené složky.
 - Nebo celé repo: `git clone https://github.com/vzr-repo/tools.git`.
 - Potřebuješ jen Python 3.10+ (`python --version`, na Windows případně `py`). Žádné další balíčky, žádné AI, žádný Power BI Desktop.
+- Když na Windows audit spadne na `WinError 6`, je to chyba Pythonu 3.12 (CPython gh-130727). Spusť příkaz znovu, případně s `-S`:
+  `python -S audit.py …`, nebo použij Python 3.13.4 a novější.
 
 ## Podporované formáty
 
