@@ -17,6 +17,8 @@ fixes – without Power BI Desktop, straight from the project files. Built while
   – unzip anywhere and run the scripts from the unzipped folder.
 - Or the whole repo: `git clone https://github.com/vzr-repo/tools.git`.
 - All you need is Python 3.10+ (`python --version`, on Windows possibly `py`). No extra packages, no AI, no Power BI Desktop.
+- If the audit fails on Windows with `WinError 6`, it is a Python 3.12 bug (CPython gh-130727). Run it again, if needed with `-S`:
+  `python -S audit.py …`, or use Python 3.13.4 or newer.
 
 ## Supported formats
 

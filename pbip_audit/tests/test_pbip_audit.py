@@ -1055,3 +1055,25 @@ def test_vanocni_motiv(tmp_path, volby, prani):
     assert text(vanocni) == text(bezny)
     assert "href='https://jakubvozar.cz'" in bezny and "href='https://github.com/vzr-repo/tools'" in bezny
     assert not re.search(r"(src|href)=['\"]https?://(?!github|jakubvozar)", vanocni)
+
+
+def test_zavrena_konzole_neshodi_audit(tmp_path):
+    """CPython gh-130727: něco při startu Pythonu zavře stdout. Audit musí i tak zapsat všechny soubory a skončit správným kódem."""
+    import os
+    import subprocess
+    projekt = tmp_path / "X"
+    zapis(projekt / "X.Report/definition/pages/pages.json", {"pageOrder": ["p1"]})
+    zapis(projekt / "X.Report/definition/pages/p1/page.json", {"name": "p1", "displayName": "P1", "width": 1280, "height": 720})
+    skript = Path(__file__).resolve().parents[1] / "audit.py"
+    kod = ("import os, sys, runpy; os.close(1); sys.argv = sys.argv[1:]; sys.path.insert(0, os.path.dirname(sys.argv[0])); "
+           "runpy.run_path(sys.argv[0], run_name='__main__')")
+    volby = [str(projekt), "--vystup", str(tmp_path / "out"), "--motiv", "vanoce", "--visual-map"]
+    ok = subprocess.run([sys.executable, str(skript), *volby], capture_output=True, text=True, encoding="utf-8",
+                        env={**os.environ, "PYTHONUTF8": "1"})
+    ocekavane = {f.name for f in (tmp_path / "out").iterdir()}
+    for f in (tmp_path / "out").iterdir():
+        f.unlink()
+    r = subprocess.run([sys.executable, "-c", kod, str(skript), *volby], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                       encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
+    assert {f.name for f in (tmp_path / "out").iterdir()} == ocekavane and any(n.endswith(".html") for n in ocekavane)
+    assert r.returncode == ok.returncode and "Traceback" not in r.stderr
