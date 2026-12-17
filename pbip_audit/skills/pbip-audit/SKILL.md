@@ -53,6 +53,9 @@ Výstupy: `audit_<název>.md` (souhrn, skóre AI, nálezy podle oblastí s dopor
 nálezy, otevřeš v Excelu), `audit_<název>.html` (grafický report pro klienta), `dax_<název>.md` (navržené přepisy měr
 před / po, jsou-li), `runtime_checks_<název>.dax` (dotazy nad daty, které si spustí uživatel – ty je nespouštěj), `model_<název>.md` (celý model a stránky pro AI), u `--vse` navíc `audit_souhrn.md`.
 
+**Soupis vizuálů** (`visual_map_<název>.csv`) přidá `--visual-map`; použij ho, když uživatel chce inventuru reportu nebo hledá,
+kde se které pole používá.
+
 **Slovní shrnutí do HTML** je část, kterou skript nenapíše – napiš ji ty: 5–8 vět + 3 odrážky priorit pro vedoucího
 týmu, jen z `audit_<název>.md` a `model_<název>.md`, bez vymyšlených čísel. Ulož jako `<výstup>/shrnuti.md` a spusť
 audit znovu s `--html --shrnuti "<výstup>/shrnuti.md"`. Nabídni to, nedělej to bez souhlasu.

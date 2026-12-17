@@ -229,6 +229,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument(*jazyk.volby("--vse", "--all"), dest="vse", action="store_true", help=L("auditovat všechny reporty ve složce", "audit every report in the folder"))
     ap.add_argument("--html", action="store_true", help=L("navíc grafický report audit_<nazev>.html (jeden soubor, otevře se v prohlížeči)",
                                                           "also a graphical report audit_<name>.html (single file, opens in a browser)"))
+    ap.add_argument("--visual-map", dest="visual_map", action="store_true", help=L("navíc soupis všech vizuálů visual_map_<nazev>.csv",
+                                                                                   "also an inventory of all visuals visual_map_<name>.csv"))
     ap.add_argument(*jazyk.volby("--shrnuti", "--summary"), dest="shrnuti", metavar="MD", help=L("text shrnutí (např. od AI) do HTML reportu",
                                                                                      "summary text (e.g. from an AI) for the HTML report"))
     ap.add_argument(*jazyk.volby("--nastaveni", "--settings"), dest="nastaveni", metavar="JSON", help=L("JSON klienta: terminy, rodiny, vyjimky", "client JSON: terms, families, exceptions"))
@@ -367,6 +369,9 @@ def audituj(p: Projekt, a):
         md += [L(f"Dotazy nad daty k ručnímu spuštění v DAX Studiu: `runtime_checks_{p.nazev}.dax`", f"Data queries to run yourself in DAX Studio: `runtime_checks_{p.nazev}.dax`"), ""]
         (out / f"runtime_checks_{p.nazev}.dax").write_text(dotazy, encoding="utf-8")
     (out / f"audit_{p.nazev}.md").write_text("\n".join(md), encoding="utf-8")
+    if getattr(a, "visual_map", False):
+        import visual_map
+        print(f"-> {visual_map.export(p, out)}")
     if getattr(a, "html", False):
         from html_report import html_report
         shrnuti = Path(a.shrnuti).read_text(encoding="utf-8-sig") if getattr(a, "shrnuti", None) else ""
